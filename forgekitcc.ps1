@@ -28,6 +28,7 @@ foreach ($module in 'Core', 'Net', 'Versions', 'Install', 'Env', 'Menu') {
 
 # ------------------------------------------------------------ options
 $Flags = @($Rest | Where-Object { $_ -and ($_ -like '--*' -or $_ -in @('-v', '-q')) })
+if ($Command -eq 'run') { $Flags = @() }   # everything after "run" belongs to the command
 $Names = @($Rest | Where-Object { $_ -and $Flags -notcontains $_ })
 if ($Flags -contains '--verbose' -or $Flags -contains '-v') { $script:Verbosity = 2 }
 if ($Flags -contains '--quiet' -or $Flags -contains '-q')   { $script:Verbosity = 0 }
@@ -56,6 +57,7 @@ Usage: forgekitcc [command] [tools] [options]
   verify [tools]      Check that the installed files are complete
   verify --full       Also check file contents and build a test program
   env                 Load the build environment into this console
+  run <cmd> [args]    Run one command with the build environment, e.g. run cargo build
   code [folder]       Open VS Code with the build environment (needs: install vscode)
   code --init         Also add build (Ctrl+Shift+B) and debug (F5) settings
   path add | remove   Add or remove the tools in your user PATH
@@ -96,6 +98,15 @@ try {
       }
     }
     'doctor'  { $ok = Invoke-TestBuild }
+    'run'     {
+      # forgekitcc.bat handles "run" itself; this path serves forgekitcc.ps1 called directly.
+      if ($Rest.Count -eq 0) { throw 'usage: forgekitcc run <command> [arguments]' }
+      Import-BuildEnv
+      $line = ($Rest | ForEach-Object { Format-Arg $_ }) -join ' '
+      Write-Log 'CMD' $line
+      & cmd.exe /d /s /c "`"$line`""
+      exit $LASTEXITCODE
+    }
     'code'    {
       $folder = ''
       if ($Names.Count -gt 0) { $folder = $Names[0] }

@@ -18,10 +18,10 @@ $MsvcAlias = 'current'
 # Only names like 14.44.35207 or 10.0.26100.0 count as versions ("current" and "x.old" do not).
 function Test-VersionName([string]$Name) { return ($Name -match '^\d+(\.\d+)+$') }
 
-# Real version folders inside a parent, newest first. Aliases are ignored.
+# Version folders inside a parent, newest first. The alias is ignored (its name is not a version).
 function Get-VersionDirs([string]$Parent) {
   if (-not (Test-Path -LiteralPath $Parent)) { return @() }
-  return @(Get-ChildItem -LiteralPath $Parent -Directory -Force | Where-Object { (Test-VersionName $_.Name) -and -not (Test-DirLink $_) } |
+  return @(Get-ChildItem -LiteralPath $Parent -Directory -Force | Where-Object { Test-VersionName $_.Name } |
     Sort-Object { [version]$_.Name } -Descending)
 }
 
