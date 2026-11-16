@@ -1,8 +1,8 @@
 # ForgeKitCC
 
-**A portable C/C++ toolchain for Windows.** It puts the **Visual Studio 2022 compiler (MSVC v143)**, the **Windows SDK**, **clang-cl (LLVM)**, **CMake**, **Ninja** and **Python** in one folder, plus an optional portable **VS Code**. You don't install Visual Studio, and you don't need admin rights.
+**A portable C/C++ toolchain for Windows.** It puts the **Visual Studio 2022 compiler (MSVC v143)**, the **Windows SDK**, **clang-cl (LLVM)**, **CMake**, **Ninja** and **Python** in one folder, plus an optional portable **VS Code**. You don't install Visual Studio, and you don't need admin rights. **Rust** (`cargo`) can use this MSVC too, from any terminal, so Visual Studio Build Tools is not needed for it either.
 
-Version **0.3.0**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
+Version **0.4.0**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
 
 ---
 
@@ -12,7 +12,7 @@ Version **0.3.0**. For step-by-step help with common tasks, see **[GUIDE.md](GUI
 2. [Quick start](#2-quick-start)
 3. [The menu](#3-the-menu)
 4. [Commands](#4-commands)
-5. [The build console](#5-the-build-console)
+5. [The build console, `run` and Rust](#5-the-build-console-run-and-rust)
 6. [Updates, interrupted downloads and logs](#6-updates-interrupted-downloads-and-logs)
 7. [Checking and repairing the installation](#7-checking-and-repairing-the-installation)
 8. [Configuration (tools.json)](#8-configuration-toolsjson)
@@ -34,7 +34,7 @@ Version **0.3.0**. For step-by-step help with common tasks, see **[GUIDE.md](GUI
 
 ## 2. Quick start
 
-1. Extract the `forgekitcc` folder to a path **without spaces or accents**, for example `D:\forgekitcc`.
+1. Extract the `forgekitcc` folder to a short path, for example `D:\forgekitcc`. Spaces and accents are fine; characters your console can't show (for example Chinese on a Western Windows) are not, and the check tells you so.
 2. Double-click `forgekitcc.bat` to open the menu.
 3. Press **3** (Install / update), then **1** (Update all). When asked, accept the Visual Studio Build Tools license.
 4. Press **4** (Check installation), then **2** (Full check + test build) to confirm everything works.
@@ -49,7 +49,7 @@ The first install downloads about 2–3 GB.
 Run `forgekitcc` with no command, or double-click `forgekitcc.bat`. The menu opens straight away. It doesn't touch the network and waits for you to press a key.
 
 ```
- ForgeKitCC v0.3.0
+ ForgeKitCC v0.4.0
  ----------------------------------------------------------
  python ok   ninja ok   cmake ok   llvm UPDATE   msvc ok   vscode off
 
@@ -71,7 +71,7 @@ The top line shows the state of each tool: `ok`, `UPDATE` (a newer version was f
 | **2 Open VS Code** | Asks for a project folder and opens it in VS Code with every tool loaded. The first time, it offers to install VS Code. |
 | **3 Install / update** | `1` Update all · `2` Choose tools (shows the version and disk size of each tool) |
 | **4 Check installation** | `1` Quick check · `2` Full check + test build. If problems are found, it offers to repair them. |
-| **5 Settings** | `1` Add to PATH · `2` Remove from PATH · `3` Open log folder · `4` Clean temp files |
+| **5 Settings** | `1` Add to PATH · `2` Remove from PATH · `3` Open log folder · `4` Clean temp files · `5` Rust outside the console (enable or disable) |
 
 You only press the number; there's no need to press Enter. `0` or `Esc` goes back.
 
@@ -91,10 +91,15 @@ Every menu option also exists as a command, which is useful for scripts.
 | `forgekitcc verify [tools]` | Checks that every installed file is present and the right size. |
 | `forgekitcc verify --full` | Also checks the file contents and builds a test program. |
 | `forgekitcc env` | Loads the build environment into the current console. |
+| `forgekitcc run <command> [args]` | Runs one command with the build environment and returns its exit code, for example `forgekitcc run cargo build --release`. Works from cmd, PowerShell and Git Bash; opens no window and shows no update notice. |
+| `forgekitcc rust enable` | Lets `cargo` use this MSVC from any terminal. Writes one block into your Cargo configuration, with a backup. |
+| `forgekitcc rust disable` | Removes that block. Nothing else in the file changes. |
+| `forgekitcc rust status` | Shows whether it is active, whether its paths exist, and which Visual Studio other tools see. |
 | `forgekitcc code [folder]` | Opens VS Code on a folder (default: the current one) with the build environment. |
 | `forgekitcc code --init` | Also adds build (Ctrl+Shift+B) and debug (F5) settings to the folder. |
 | `forgekitcc path add` / `remove` | Adds the tools to your user PATH, or removes them. |
-| `forgekitcc clean` | Deletes downloads and temporary folders. |
+| `forgekitcc path fix` | Replaces ForgeKitCC entries in your user PATH that contain a version number, point to the old folder or no longer exist. Other entries are never touched. |
+| `forgekitcc clean` | Deletes downloads, temporary folders and MSVC versions that an update replaced. |
 | `forgekitcc version` | Shows the version. |
 | `forgekitcc help` | Shows the help. |
 
@@ -111,22 +116,57 @@ Every menu option also exists as a command, which is useful for scripts.
 
 ---
 
-## 5. The build console
+## 5. The build console, `run` and Rust
 
-To open it, use menu option **1**, double-click `env.bat`, or run `forgekitcc env` in a console you already have open.
+There are three ways to use the tools. Pick the one that fits:
 
-Inside it you can use `cl`, `link`, `clang-cl`, `cmake`, `ninja`, `python` and `pip`, and `code` when VS Code is installed. MSVC's `INCLUDE` and `LIB` variables are also set.
+| Way | Use it when | How |
+|---|---|---|
+| **Build console** | You work by hand in a terminal: `cl`, `cmake`, `cargo`, `pip`… | Menu **1**, double-click `env.bat`, or `forgekitcc env` in an open console. |
+| **`forgekitcc run`** | A script, an IDE task or another program runs one command and needs the compilers. | `forgekitcc run cmake --build build`, `forgekitcc run cargo test`. Nothing else in that terminal changes. |
+| **`rust enable`** | You want plain `cargo build` to work in *any* terminal, VS Code or rust-analyzer, without opening the console first. | `forgekitcc rust enable`, once. Undo with `rust disable`. |
 
-The console also sets variables that help other tools find the portable MSVC:
+### The build console
+
+Inside it you can use `cl`, `link`, `rc`, `clang-cl`, `cmake`, `ninja`, `python` and `pip`, and `code` when VS Code is installed. MSVC's `INCLUDE` and `LIB` variables are set, and so are the variables that help other tools find the portable MSVC:
 
 | Variable | Helps |
 |---|---|
-| `VCINSTALLDIR`, `VCToolsInstallDir`, `VSCMD_ARG_TGT_ARCH`… | Rust (`cargo`) and other tools that look for MSVC |
-| `WindowsSdkDir`, `WindowsSDKVersion`, `UCRTVersion` | Tools that look for the Windows SDK |
+| `VCINSTALLDIR`, `VCToolsInstallDir`, `VSCMD_ARG_TGT_ARCH`… | Rust (`cargo`), the `cc` crate and other tools that look for MSVC |
+| `WindowsSdkDir`, `WindowsSDKVersion`, `WindowsSdkVerBinPath`, `UCRTVersion` | Tools that look for the Windows SDK |
 | `DISTUTILS_USE_SDK=1`, `MSSdk=1` | `pip` when it compiles packages that contain C code |
 | `CMAKE_GENERATOR=Ninja` | CMake uses Ninja when a project doesn't choose a generator |
 
-Once a week, opening the console also checks for updates. Without internet it skips the check silently.
+Every path in them goes through the `current` aliases (see section 9), so they stay valid after an MSVC update. Once a week, opening the console also checks for updates. Without internet it skips the check silently.
+
+### `forgekitcc run`
+
+`forgekitcc run <command> [arguments]` loads the same environment, runs the command and returns its exit code. The console you called it from is left as it was. Arguments keep their quotes and special characters; follow the rules of the shell you type in (in cmd, put `&`, `|`, `^` and `%` inside double quotes). In **Git Bash**, write MSVC options with a dash (`cl -nologo`) instead of a slash, because Git Bash turns `/nologo` into a path; `cargo` is not affected.
+
+### Rust outside the console (`rust enable`)
+
+`cargo` normally finds the linker and the Windows libraries through an installed Visual Studio. `forgekitcc rust enable` gives it the portable MSVC instead. It writes **one block** into your Cargo configuration (`%CARGO_HOME%\config.toml`, usually `%USERPROFILE%\.cargo\config.toml`), after saving a backup next to it:
+
+```toml
+# >>> ForgeKitCC >>> managed by "forgekitcc rust enable|disable"; do not edit by hand
+[target.x86_64-pc-windows-msvc]
+linker = "D:\\forgekitcc\\msvc\\VC\\Tools\\MSVC\\current\\bin\\Hostx64\\x64\\link.exe"
+
+[env]
+LIB = "..."       INCLUDE = "..."       VCINSTALLDIR = "..."   (and the other variables above)
+CC = "...\\cl.exe"   CXX = "...\\cl.exe"   AR = "...\\lib.exe"
+# <<< ForgeKitCC <<<
+```
+
+- `linker` names the kit's `link.exe` by its full path, so neither the PATH nor Git Bash's own `link.exe` (`C:\Program Files\Git\usr\bin`) matters any more.
+- `[env]` reaches `rustc`, the linker and build scripts. `CC`, `CXX` and `AR` make crates with C code (`cc` crate: `zstd-sys`, `bzip2-sys`, `unrar`…) use the kit's `cl.exe` and `lib.exe`. The values don't override variables that already exist, so inside the build console the console still wins.
+- The block only contains paths with the `current` aliases, so an MSVC update doesn't change it. If you move the ForgeKitCC folder, the block is rewritten the next time you run any `forgekitcc` command.
+- Everything else in the file is kept. If your file already has its own `[env]` or `[target.x86_64-pc-windows-msvc]` table, the command stops and prints the lines for you to add by hand, because TOML allows each table only once. A project's own `.cargo/config.toml` is unaffected: Cargo merges it with yours.
+- `forgekitcc rust status` says whether the block is active and whether every path in it exists. `forgekitcc verify --full` builds Rust test programs with and without the console (section 7).
+
+**Why `INCLUDE` and `LIB` are not set globally.** They would apply to every compiler on the PC, including a Visual Studio installed later, and they would have to be rewritten on every update. The three ways above give them only to the processes that need them.
+
+**Still not covered.** Tools that insist on finding Visual Studio through `vswhere` or the registry, such as node-gyp and some installers, don't see the portable MSVC. `forgekitcc status` tells you when a Visual Studio is installed, so you know which one those tools will use.
 
 ---
 
@@ -146,7 +186,7 @@ Once a week, opening the console also checks for updates. Without internet it sk
 
 **No internet.** ForgeKitCC checks the connection before it starts. Without internet, nothing is changed.
 
-**Safe replacement.** Each tool is downloaded and checked first, and only then does it replace the installed version. If anything fails, the installed version stays as it was.
+**Safe replacement.** Each tool is downloaded and checked first, and only then does it replace the installed version. If anything fails, the installed version stays as it was. An MSVC update installs the new version next to the old one, points the `current` aliases to it and only then deletes the old one; if a console is still using the old version, it is kept and `forgekitcc clean` removes it later.
 
 **Checksums.** GitHub downloads are verified with their SHA-256 checksum when GitHub provides one. A damaged download is deleted automatically.
 
@@ -163,9 +203,9 @@ When a tool is installed, ForgeKitCC saves a list of its files with their sizes 
 | Check | What it does | Time |
 |---|---|---|
 | Quick (`verify`) | Checks that each tool runs, and that every file exists and has the right size. | Seconds |
-| Full (`verify --full`) | Also compares the checksum of every file, then builds and runs a test program with clang-cl and with cl. | 1–3 minutes |
+| Full (`verify --full`) | Also compares the checksum of every file, then builds and runs a test program with clang-cl and with cl. When `rustc` and `cargo` are installed, it also builds two Rust programs (one of them with C code compiled by `cl` and `lib`) twice: with the console environment, and in a clean environment that only has the Cargo block from `rust enable`. It checks that `cargo` used the kit's `link.exe`, `cl.exe` and `lib.exe`. No download is needed. | 1–5 minutes |
 
-If something is damaged, the menu offers to repair it. From the command line, run `forgekitcc repair <tool>`.
+If something is damaged, the menu offers to repair it. From the command line, run `forgekitcc repair <tool>`. Both checks also warn about ForgeKitCC entries in your user PATH that are stale (see `path fix`) and tell you when a Visual Studio is installed.
 
 Files that change during normal use are not checked, for example pip packages in `python\Lib\site-packages`.
 
@@ -233,11 +273,14 @@ Supported archive formats: `.zip`, `.nupkg`, `.tar.xz`, `.tar.gz` and `.tar.bz2`
 | `forgekitcc.ps1`, `lib\` | Program code. |
 | `tools.json` | Tools and pinned versions. |
 | `python\`, `ninja\`, `cmake\`, `llvm\`, `msvc\`, `vscode\` | The installed tools. |
+| `msvc\VC\Tools\MSVC\<version>`, `msvc\Windows Kits\10\bin|Include|Lib\<version>` | The real MSVC and SDK folders, named as Microsoft names them. |
+| `msvc\VC\Tools\MSVC\current`, `msvc\Windows Kits\10\bin|Include|Lib\current` | Aliases (directory junctions) of the active version. Everything ForgeKitCC writes outside its folder uses them, so an update never leaves a stale path behind. They are created without downloading anything the first time you run `verify`, `update` or the build console on an older install. On a drive that can't hold junctions (FAT32, exFAT, network shares) the versioned paths are used instead, and `status` says so. |
+| `msvc\version.json`, `msvc\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt` | The installed MSVC and SDK versions. The second file is the one Visual Studio itself ships. |
 | `vscode\data\` | VS Code settings and extensions (portable mode). Kept when VS Code is updated. |
 | `recent.txt` | Last folder opened in VS Code from the menu. |
 | `manifests\` | File lists used by the installation check. |
 | `logs\` | Daily logs. |
-| `state.json` | Result of the last update check. |
+| `state.json` | Result of the last update check, and the folder ForgeKitCC was last run from (how it notices a move). |
 | `_downloads\`, `_tmp_*` | Temporary files. Clean them with `forgekitcc clean`. This also deletes unfinished downloads. |
 
 ---
@@ -246,8 +289,9 @@ Supported archive formats: `.zip`, `.nupkg`, `.tar.xz`, `.tar.gz` and `.tar.bz2`
 
 - **Not included:** the Visual Studio IDE and its debugger (VS Code is the optional editor), MSBuild (so `.sln` and `.vcxproj` files won't open), MFC, ATL, UWP and C++/CLI.
 - **CMake generator:** use the **Ninja** generator. The "Visual Studio 17 2022" generator doesn't work.
-- **Tools that require a full Visual Studio:** installers and tools that look for Visual Studio with `vswhere`, such as node-gyp, Qt Creator and some installers, may still not detect it. Run them from the build console. See GUIDE.md for each case.
-- **Global PATH:** `path add` doesn't include MSVC, because `cl` also needs `INCLUDE` and `LIB`. Compile from the build console.
+- **Tools that require a full Visual Studio:** installers and tools that look for Visual Studio with `vswhere`, such as node-gyp, Qt Creator and some installers, still don't detect it. Run them from the build console or through `forgekitcc run`. See GUIDE.md for each case.
+- **Global PATH:** `path add` doesn't include MSVC, because `cl` also needs `INCLUDE` and `LIB`. Compile from the build console, with `forgekitcc run`, or (for Rust) after `rust enable`.
+- **Folder name:** the build console passes paths through cmd, which uses the console code page. Spaces and Latin accents work; characters outside that code page don't, and `verify` and `update` warn about it.
 - **Distributing programs:** with `/MD`, the default, the target PC needs the *Visual C++ Redistributable*. Build with `/MT` to get a standalone `.exe`.
 - **License:** the Visual Studio Build Tools license applies. Personal and academic use are fine; commercial use inside a company may require a Visual Studio license.
 
@@ -255,14 +299,25 @@ Supported archive formats: `.zip`, `.nupkg`, `.tar.xz`, `.tar.gz` and `.tar.bz2`
 
 ## 11. Uninstalling
 
-1. Run `forgekitcc path remove`, or use menu **5 → 2**.
-2. Delete the folder.
+1. If you used `rust enable`, run `forgekitcc rust disable`.
+2. Run `forgekitcc path remove`, or use menu **5 → 2**.
+3. Delete the folder.
 
 Nothing else is left on the system.
 
 ---
 
 ## 12. Changes
+
+**0.4.0**
+
+- `forgekitcc run <command>`: runs one command with the build environment from cmd, PowerShell or Git Bash, and returns its exit code.
+- `forgekitcc rust enable | disable | status`: `cargo` uses the portable MSVC from any terminal, through one managed block in your Cargo configuration (backup first, user content kept). Visual Studio Build Tools is no longer needed for Rust.
+- Stable paths: `current` aliases next to the versioned MSVC and SDK folders, plus `version.json` and `Microsoft.VCToolsVersion.default.txt`. The build console, `run` and the Cargo block use them, so an MSVC update or a move of the folder breaks nothing outside the kit. Existing installs get them on the first `verify`, `update` or console, without downloading.
+- MSVC updates install the new version next to the old one and switch the aliases afterwards. A version still in use is kept and removed by `clean`.
+- `forgekitcc path fix` and warnings in `status` and `verify` about stale ForgeKitCC entries in the user PATH, and about installed Visual Studio versions.
+- `verify --full` also builds Rust test programs, with and without the console, and checks which `link.exe`, `cl.exe` and `lib.exe` were used.
+- Spaces and accents in the folder name are supported.
 
 **0.3.0**
 

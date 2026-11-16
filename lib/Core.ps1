@@ -2,7 +2,7 @@
 # Dot-sourced by forgekitcc.ps1. $Root is defined there.
 
 $AppName           = 'ForgeKitCC'
-$AppVersion        = '0.3.0'
+$AppVersion        = '0.4.0'
 $ConfigFile        = Join-Path $Root 'tools.json'
 $StateFile         = Join-Path $Root 'state.json'
 $RecentFile        = Join-Path $Root 'recent.txt'

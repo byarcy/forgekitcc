@@ -2,9 +2,10 @@
 
 Step-by-step instructions for common situations. Each scenario stands on its own, so jump to the one you need.
 
-> **Two words used throughout**
+> **Three words used throughout**
 > - **Menu**: what opens when you double-click `forgekitcc.bat` or run `forgekitcc`.
 > - **Build console**: the console where every tool is ready to use. Open it with menu option **1**, by double-clicking `env.bat`, or by running `forgekitcc env`.
+> - **`forgekitcc run`**: runs one command with the same environment, from any terminal, for example `forgekitcc run cmake --build build`.
 
 ---
 
@@ -19,7 +20,7 @@ Step-by-step instructions for common situations. Each scenario stands on its own
 7. [Slow or unstable connection](#7-slow-or-unstable-connection)
 8. [Keep updates under control](#8-keep-updates-under-control)
 9. [Python and pip packages](#9-python-and-pip-packages)
-10. [Rust and other tools that need MSVC](#10-rust-and-other-tools-that-need-msvc)
+10. [Rust without Visual Studio, and other tools that need MSVC](#10-rust-without-visual-studio-and-other-tools-that-need-msvc)
 11. [Work in VS Code](#11-work-in-vs-code)
 12. [Use it from scripts](#12-use-it-from-scripts)
 13. [Something stopped working](#13-something-stopped-working)
@@ -31,7 +32,7 @@ Step-by-step instructions for common situations. Each scenario stands on its own
 
 **You need:** Windows 10 (1803 or newer) or Windows 11, about 4 GB of free space, and internet.
 
-1. Extract the `forgekitcc` folder to a short path without spaces, such as `D:\forgekitcc`.
+1. Extract the `forgekitcc` folder to a short path, such as `D:\forgekitcc`. Spaces and accents are fine.
 2. Double-click `forgekitcc.bat`.
 3. Press **3** (Install / update), then **1** (Update all).
 4. When asked, press **y** to accept the Visual Studio Build Tools license.
@@ -183,20 +184,45 @@ The bundled Python works inside the build console, or in every console after **A
 
 ---
 
-## 10. Rust and other tools that need MSVC
+## 10. Rust without Visual Studio, and other tools that need MSVC
 
-Many tools say they need *"the Visual Studio C++ tools and the Windows SDK"*. ForgeKitCC includes both, but installers look for a full Visual Studio and may not detect the portable one.
+Many tools say they need *"the Visual Studio C++ tools and the Windows SDK"*. ForgeKitCC includes both. Rust is fully covered; for the rest, see the end of this scenario.
 
-**Rust**
-1. Run the rustup installer. When it says Visual Studio is missing, choose the option to continue without installing it.
-2. Open the build console.
-3. Run `cargo build`. Cargo finds `link.exe` through the variables the build console sets.
+**Rust: the three ways**
+
+| You want | Do this |
+|---|---|
+| `cargo build` in any terminal, VS Code, rust-analyzer… without thinking about it | `forgekitcc rust enable` once. Check it with `forgekitcc rust status`. |
+| A script or a task that builds | `forgekitcc run cargo build --release` |
+| To work by hand | Open the build console and use `cargo` there. |
+
+With `rust enable`, cargo uses the kit's `link.exe`, `cl.exe` and `lib.exe` (crates with C code, such as `zstd-sys`, `bzip2-sys` or `unrar`, build too). Visual Studio Build Tools can be uninstalled afterwards: run `forgekitcc verify --full` first, and after the uninstall run it again. Its Rust lines must say `ok` both times.
+
+**Install rustup on a PC without Visual Studio**
+
+`rustup-init.exe` checks for Visual Studio and, if it finds none, offers to install it. Either of these avoids that:
+
+1. Run the installer through ForgeKitCC, so it finds the portable MSVC: `forgekitcc run rustup-init.exe`. It installs the `x86_64-pc-windows-msvc` toolchain as usual.
+2. Or run `rustup-init.exe -y`, which skips the question (it prints a warning and continues), then run `forgekitcc rust enable`.
+
+If rustup is already installed, keep it: nothing is duplicated. ForgeKitCC never installs Rust itself.
+
+**Check what cargo is really using**
+
+```
+forgekitcc rust status
+cargo build -vv
+```
+
+`rust status` lists the linker path in the block and warns when a Visual Studio is installed. With `-vv`, build scripts of crates with C code print the `cl.exe` they run. To see the linker, run `cargo rustc -- --print link-args` on a binary crate.
+
+**Git Bash.** Git ships its own `link.exe` in `C:\Program Files\Git\usr\bin`, which comes first on the PATH in Git Bash and is not a linker. After `rust enable` it doesn't matter, because the block names the kit's `link.exe` by its full path. In the build console it doesn't matter either, because the kit's folder comes first. Also, Git Bash turns `/nologo` into a path: write `cl -nologo`.
 
 **Python packages with C code:** see scenario 9.
 
-**node-gyp (Node.js native modules):** run `npm install` from the build console. Some node-gyp versions insist on finding Visual Studio through `vswhere` and fail anyway. In that case, the full Visual Studio Build Tools installer is the reliable option.
+**node-gyp (Node.js native modules):** run `npm install` from the build console or with `forgekitcc run npm install`. Some node-gyp versions insist on finding Visual Studio through `vswhere` and fail anyway. In that case, the full Visual Studio Build Tools installer is the reliable option. The same goes for other installers that use `vswhere` or the registry: ForgeKitCC does not register a fake Visual Studio, because that is fragile and would confuse every tool on the PC.
 
-**General rule:** if a tool can't find the compiler, start it from the build console.
+**General rule:** if a tool can't find the compiler, start it from the build console or through `forgekitcc run`.
 
 ---
 
@@ -235,16 +261,18 @@ These settings build **one file** into a program with the same name, which fits 
 
 ## 12. Use it from scripts
 
-Every command returns exit code `0` on success and `1` on failure.
+Every command returns exit code `0` on success and `1` on failure. `forgekitcc run` returns the exit code of the command it ran.
 
 ```bat
 @echo off
 call D:\forgekitcc\forgekitcc.bat update --quiet --accept-license || exit /b 1
-call D:\forgekitcc\forgekitcc.bat env || exit /b 1
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build || exit /b 1
+call D:\forgekitcc\forgekitcc.bat run cmake -S . -B build -DCMAKE_BUILD_TYPE=Release || exit /b 1
+call D:\forgekitcc\forgekitcc.bat run cmake --build build || exit /b 1
 ```
 
+Or load the environment once with `call D:\forgekitcc\forgekitcc.bat env` and call the tools directly afterwards.
+
+- `run` works the same from PowerShell (`forgekitcc run cargo test`) and Git Bash. IDE tasks and agents that open their own terminal can use it instead of the build console.
 - `--quiet` prints only errors and the summary, and the log keeps everything.
 - `--accept-license` avoids the license question, so the script doesn't stop.
 - `forgekitcc verify` is a quick check you can run before a build.
@@ -264,8 +292,13 @@ Work through these steps in order:
 | Message | What to do |
 |---|---|
 | `STL1000: Unexpected compiler version` | LLVM is too old for this MSVC. Run `forgekitcc update llvm`. |
-| CMake can't find `cl` or `clang-cl` | You aren't in the build console. Open it with menu **1**. |
+| CMake can't find `cl` or `clang-cl` | You aren't in the build console. Open it with menu **1**, or prefix the command with `forgekitcc run`. |
+| `cannot open file 'kernel32.lib'` (cargo) | cargo found a `link.exe` but no `LIB`. Run `forgekitcc rust enable`, or build from the build console. |
+| `linker 'link.exe' not found` (cargo) | Same cause. Run `forgekitcc rust enable`. |
+| `'stdio.h' file not found` | The compiler has no `INCLUDE`. Start the program from the build console or through `forgekitcc run`. |
+| `rust status` says paths are missing | MSVC was repaired or the folder moved on a drive without aliases. Run `forgekitcc rust enable` again. |
 | `cannot replace '...'` | A console or program is using that tool. Close it and try again. |
+| `The previous MSVC version is still in use` | The update succeeded; the old version is deleted by `forgekitcc clean` once no console uses it. |
 | `MSVC 14.44 is no longer offered` | Microsoft removed that version. Change `"pin"` in `tools.json`. |
 | `GitHub refused the request (rate limit)` | Wait an hour, or set the `GITHUB_TOKEN` variable. |
 | `license not accepted` | Run the update again and answer **y**. |
@@ -276,12 +309,12 @@ Work through these steps in order:
 ## 14. Move or upgrade ForgeKitCC
 
 **Move the folder:**
-1. Before moving it, use menu **5 → 2** (Remove from PATH).
-2. Move the folder.
-3. In the new location, use menu **5 → 1** (Add to PATH).
+1. Move the folder.
+2. In the new location, run `forgekitcc path fix` (or accept the offer that `status` makes). It rewrites the ForgeKitCC entries in your user PATH; nothing else in the PATH changes.
+3. That's all: the `current` aliases inside `msvc\` are retargeted and the Cargo block from `rust enable` is rewritten automatically the first time any `forgekitcc` command runs from the new place.
 
 **Upgrade ForgeKitCC itself:**
 1. Extract the new version over the old folder, replacing `forgekitcc.bat`, `forgekitcc.ps1`, `env.bat` and the `lib\` folder.
 2. Keep your `tools.json` if you changed it. Compare it with the new one for added tools.
 3. The installed tools stay in place, so nothing is downloaded again.
-4. Run the quick check. If a tool shows "no manifest", repair it once to create the manifest.
+4. Run the quick check. If a tool shows "no manifest", repair it once to create the manifest. Coming from 0.3.0 or older, this first check also creates the `current` aliases and version files inside `msvc\`.
