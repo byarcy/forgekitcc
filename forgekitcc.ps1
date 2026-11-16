@@ -22,7 +22,7 @@ try {
 } catch {}
 
 $Root = $PSScriptRoot.TrimEnd('\', '/')
-foreach ($module in 'Core', 'Net', 'Versions', 'Install', 'Env', 'Menu') {
+foreach ($module in 'Core', 'Net', 'Versions', 'Install', 'Env', 'Rust', 'Menu') {
   . (Join-Path (Join-Path $Root 'lib') "$module.ps1")
 }
 
@@ -60,8 +60,12 @@ Usage: forgekitcc [command] [tools] [options]
   run <cmd> [args]    Run one command with the build environment, e.g. run cargo build
   code [folder]       Open VS Code with the build environment (needs: install vscode)
   code --init         Also add build (Ctrl+Shift+B) and debug (F5) settings
+  rust enable         Let cargo use this MSVC from any terminal (writes your Cargo config)
+  rust disable        Remove that block from your Cargo config
+  rust status         Show whether it is active and whether its paths exist
   path add | remove   Add or remove the tools in your user PATH
-  clean               Delete downloads and temporary folders
+  path fix            Replace or remove ForgeKitCC entries in your PATH that are stale
+  clean               Delete downloads, temporary folders and old MSVC versions
   version             Show the ForgeKitCC version
   help                Show this help
 
@@ -96,6 +100,7 @@ try {
         if ($tools.Count -gt 0) { Write-Summary "`nTo fix it, run: forgekitcc repair $($tools -join ' ')" 'Yellow' }
         $ok = $false
       }
+      Show-PathAndVsWarnings
     }
     'doctor'  { $ok = Invoke-TestBuild }
     'run'     {
@@ -119,7 +124,18 @@ try {
       switch ($sub) {
         'add'    { Invoke-SetPath }
         'remove' { Invoke-SetPath -Remove }
-        default  { throw 'usage: forgekitcc path add | forgekitcc path remove' }
+        'fix'    { Invoke-PathFix }
+        default  { throw 'usage: forgekitcc path add | remove | fix' }
+      }
+    }
+    'rust' {
+      $sub = ''
+      if ($Names.Count -gt 0) { $sub = $Names[0].ToLower() }
+      switch ($sub) {
+        'enable'  { Invoke-RustEnable }
+        'disable' { Invoke-RustDisable }
+        'status'  { $ok = Invoke-RustStatus }
+        default   { throw 'usage: forgekitcc rust enable | disable | status' }
       }
     }
     'version' { Write-Host "$AppName v$AppVersion" }

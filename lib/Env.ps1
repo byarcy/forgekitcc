@@ -42,6 +42,7 @@ function Sync-KitLocation {
     if ($old -ieq $Root) { return }
     if ($old) { Write-Log 'INFO' "ForgeKitCC was moved from $old to $Root." }
     [void](Initialize-MsvcLayout)
+    if ($old) { Sync-RustConfig }
     Write-State @{ root = $Root }
   } catch { Write-Log 'WARN' "Sync-KitLocation: $($_.Exception.Message)" }
 }

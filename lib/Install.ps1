@@ -392,6 +392,7 @@ function Install-Msvc($t, [string]$Label) {
     }
   }
   Write-Manifest $t $newVc[0].Name $Label
+  Sync-RustConfig -Quiet   # only changes anything on drives without aliases (versioned paths)
 }
 
 # ============================================================ update / install / repair

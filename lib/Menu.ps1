@@ -132,8 +132,9 @@ function Show-CheckMenu {
 
 function Show-SettingsMenu {
   Show-Header 'Settings'
-  Show-Options @(@('1', 'Add to PATH'), @('2', 'Remove from PATH'), @('3', 'Open log folder'), @('4', 'Clean temp files'), @('0', 'Back'))
-  switch (Read-Choice @('1', '2', '3', '4', '0')) {
+  Show-Options @(@('1', 'Add to PATH'), @('2', 'Remove from PATH'), @('3', 'Open log folder'), @('4', 'Clean temp files'),
+    @('5', 'Rust outside the console (cargo from any terminal)'), @('0', 'Back'))
+  switch (Read-Choice @('1', '2', '3', '4', '5', '0')) {
     '1' { Invoke-MenuAction { Invoke-SetPath } }
     '2' { if (Confirm-Menu 'Remove ForgeKitCC from your user PATH?') { Invoke-MenuAction { Invoke-SetPath -Remove } } }
     '3' {
@@ -141,6 +142,20 @@ function Show-SettingsMenu {
       Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$LogDir`""
     }
     '4' { Invoke-MenuAction { Invoke-Clean } }
+    '5' { Show-RustMenu }
+  }
+}
+
+function Show-RustMenu {
+  Write-Host ''
+  try { [void](Invoke-RustStatus) } catch { Write-Err "ERROR: $(Get-ShortError $_)" }
+  Close-StatusLine
+  if (Test-RustEnabled) {
+    if (Confirm-Menu 'Disable it (remove the ForgeKitCC block from your Cargo configuration)?') { Invoke-MenuAction { Invoke-RustDisable } }
+    else { Wait-AnyKey }
+  } else {
+    if (Confirm-Menu 'Enable it (write the ForgeKitCC block into your Cargo configuration, with a backup)?') { Invoke-MenuAction { Invoke-RustEnable } }
+    else { Wait-AnyKey }
   }
 }
 

@@ -264,7 +264,14 @@ function Show-Status {
   $total = ($rows | Where-Object { $null -ne $_.Bytes } | Measure-Object -Property Bytes -Sum).Sum
   if ($total) { Write-Summary "Total installed: $(Format-Size ([long]$total))" }
   $rows | Where-Object { $_.Error } | ForEach-Object { Write-Detail "  $($_.Tool): $($_.Error)" }
+  $m = Get-MsvcLayout
+  if ($m -and $m.VcVersion) {
+    $mode = 'current aliases'; if (-not $m.Links) { $mode = 'versioned paths (no junction support on this drive)' }
+    $rust = 'disabled'; if (Test-RustEnabled) { $rust = 'enabled' }
+    Write-Summary "MSVC paths: $mode. Rust outside the console: $rust."
+  }
   if ($rows | Where-Object { $_.Status -in @('UPDATE', 'MISSING') }) { Write-Summary "`nRun: forgekitcc update" 'Yellow' }
+  Show-PathAndVsWarnings
 }
 
 # Weekly check shown when the build console opens. Silent when offline.
