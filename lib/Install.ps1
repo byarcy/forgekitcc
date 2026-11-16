@@ -503,6 +503,7 @@ function Invoke-Verify([string[]]$Wanted, [switch]$Full) {
   if ($Full) {
     Write-Summary ''
     if (-not (Invoke-TestBuild)) { $bad += 'build' }
+    if (-not (Invoke-RustTestBuild)) { $bad += 'rust' }
   }
   return $bad
 }

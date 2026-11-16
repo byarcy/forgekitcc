@@ -327,6 +327,160 @@ function Invoke-PathFix {
   Write-Summary "User PATH fixed: $replaced replaced, $removed removed. Open a new console." 'Green'
 }
 
+# ============================================================ verify --full: Rust
+# Builds two test programs twice: with the console environment (what the build console and
+# "forgekitcc run" give) and in a clean environment that has only the Cargo configuration block
+# (what "rust enable" gives). Nothing is downloaded: the project has no crates.io dependencies and
+# its build.rs calls cl and lib directly. Skipped when rustc or cargo are not installed.
+function Write-RustTestProject([string]$Dir) {
+  New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'fkcc_test\src'), (Join-Path $Dir 'fkcc_test\csrc') | Out-Null
+  Set-Content -Path (Join-Path $Dir 'hello.rs') -Encoding ASCII -Value @('fn main() { println!("hello from rust"); }')
+  Set-Content -Path (Join-Path $Dir 'fkcc_test\Cargo.toml') -Encoding ASCII -Value @(
+    '[package]', 'name = "fkcc_test"', 'version = "0.1.0"', 'edition = "2021"', 'build = "build.rs"', '', '[dependencies]')
+  Set-Content -Path (Join-Path $Dir 'fkcc_test\csrc\add.c') -Encoding ASCII -Value @('int fkcc_add(int a, int b) { return a + b; }')
+  Set-Content -Path (Join-Path $Dir 'fkcc_test\src\main.rs') -Encoding ASCII -Value @(
+    'extern "C" { fn fkcc_add(a: i32, b: i32) -> i32; }',
+    'fn main() { let r = unsafe { fkcc_add(2, 3) }; println!("add(2,3)={}", r); }')
+  # Compiles add.c with cl and lib taken from CC/AR (as cc-rs does) or from PATH, and records which ones it used.
+  Set-Content -Path (Join-Path $Dir 'fkcc_test\build.rs') -Encoding ASCII -Value @(
+    'use std::{env, path::{Path, PathBuf}, process::Command};',
+    'fn resolve(name: &str) -> String {',
+    '    if Path::new(name).components().count() > 1 { return name.to_string(); }',
+    '    for dir in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {',
+    '        for cand in [dir.join(name), dir.join(format!("{}.exe", name))] { if cand.is_file() { return cand.display().to_string(); } }',
+    '    }',
+    '    name.to_string()',
+    '}',
+    'fn main() {',
+    '    let out = PathBuf::from(env::var("OUT_DIR").unwrap());',
+    '    let cc = resolve(&env::var("CC").unwrap_or_else(|_| "cl".to_string()));',
+    '    let ar = resolve(&env::var("AR").unwrap_or_else(|_| "lib".to_string()));',
+    '    let obj = out.join("add.obj");',
+    '    let st = Command::new(&cc).args(["/nologo", "/c", "csrc/add.c"]).arg(format!("/Fo{}", obj.display())).status().expect("cannot run cl");',
+    '    assert!(st.success(), "cl failed");',
+    '    let st = Command::new(&ar).arg("/nologo").arg(format!("/OUT:{}", out.join("add.lib").display())).arg(&obj).status().expect("cannot run lib");',
+    '    assert!(st.success(), "lib failed");',
+    '    if let Ok(p) = env::var("FKCC_TOOLS_OUT") { std::fs::write(p, format!("CC={}\nAR={}\n", cc, ar)).unwrap(); }',
+    '    println!("cargo:rustc-link-search=native={}", out.display());',
+    '    println!("cargo:rustc-link-lib=static=add");',
+    '    println!("cargo:rerun-if-changed=csrc/add.c");',
+    '}')
+}
+
+# Runs a program with exactly the given environment (nothing inherited). Returns code and output.
+function Invoke-CleanProcess([string]$Exe, [string[]]$ArgList, [hashtable]$Environment, [string]$WorkDir) {
+  $psi = New-Object Diagnostics.ProcessStartInfo
+  $psi.FileName = $Exe
+  $psi.Arguments = ($ArgList | ForEach-Object { Format-Arg $_ }) -join ' '
+  $psi.WorkingDirectory = $WorkDir
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $psi.EnvironmentVariables.Clear()
+  foreach ($k in $Environment.Keys) { $psi.EnvironmentVariables[$k] = [string]$Environment[$k] }
+  Write-Log 'CMD' "(clean env) $Exe $($psi.Arguments)"
+  $p = [Diagnostics.Process]::Start($psi)
+  $out = $p.StandardOutput.ReadToEndAsync()
+  $err = $p.StandardError.ReadToEndAsync()
+  $p.WaitForExit()
+  $lines = @((($out.Result + "`n" + $err.Result) -split "`r?`n") | Where-Object { $_ })
+  $script:LastOutput = $lines
+  if ($lines.Count -gt 0) { Write-Log 'OUT' ($lines -join "`n") }
+  return [pscustomobject]@{ Code = $p.ExitCode; Output = $lines }
+}
+
+function Test-KitPath([string]$Path) { return (($Path -replace '"', '').TrimEnd('\').StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)) }
+
+function Invoke-RustTestBuild {
+  $tools = Get-RustTools
+  if (-not $tools.rustc -or -not $tools.cargo) { Write-Status ' rust     skipped: rustc and cargo are not installed (see GUIDE.md, Rust)' 'DarkGray' -Final; return $true }
+  $m = Get-MsvcLayout
+  $e = Get-MsvcEnv $m
+  $block = Get-RustBlockLines
+  if (-not $e -or -not $block) { Write-Status ' rust     skipped: MSVC or the Windows SDK is missing' 'Yellow' -Final; return $false }
+  $dir = Join-Path $Root '_tmp_rusttest'
+  Reset-Dir $dir
+  Write-RustTestProject $dir
+  $proj = Join-Path $dir 'fkcc_test'
+  $manifest = Join-Path $proj 'Cargo.toml'
+  $ok = $true
+  $cargoBin = Split-Path $tools.cargo
+
+  # --- 1. console environment: cargo, rustc and the linker come from PATH and the console variables
+  $label = ' rust    '
+  $savedHome = $env:CARGO_HOME; $savedTools = $env:FKCC_TOOLS_OUT
+  try {
+    Import-BuildEnv
+    $env:CARGO_HOME = Join-Path $dir 'cargo-home-console'   # empty: no user configuration involved
+    New-Item -ItemType Directory -Force -Path $env:CARGO_HOME | Out-Null
+    $env:FKCC_TOOLS_OUT = Join-Path $dir 'tools-console.txt'
+    Write-Status "$label  rustc hello.rs (console environment)"
+    Invoke-Capture $tools.rustc @((Join-Path $dir 'hello.rs'), '-o', (Join-Path $dir 'hello.exe')) | Out-Null
+    $run = Invoke-Capture (Join-Path $dir 'hello.exe')
+    if (($run -join '') -notmatch 'hello from rust') { throw 'hello.exe gave a wrong result' }
+    Write-Status "$label  cargo build with C code (console environment)"
+    $target = Join-Path $dir 'target-console'
+    Invoke-Capture $tools.cargo @('build', '-q', '--manifest-path', $manifest, '--target-dir', $target) | Out-Null
+    $run = Invoke-Capture (Join-Path $target 'debug\fkcc_test.exe')
+    if (($run -join '') -notmatch 'add\(2,3\)=5') { throw 'fkcc_test.exe gave a wrong result' }
+    $used = Get-Content -Path $env:FKCC_TOOLS_OUT
+    foreach ($l in $used) { if ($l -match '^(CC|AR)=(.*)$' -and -not (Test-KitPath $Matches[2])) { throw "$($Matches[1]) was not the ForgeKitCC one: $($Matches[2])" } }
+    Write-Status "$label  console environment ok  (rustc, cargo, cl, lib)" 'Green' -Final
+  } catch {
+    $ok = $false
+    Write-Status "$label  console environment FAILED: $(Get-ShortError $_)" 'Red' -Final
+    $script:LastOutput | Select-Object -Last 8 | ForEach-Object { Write-Detail "      $_" }
+  } finally {
+    $env:CARGO_HOME = $savedHome; $env:FKCC_TOOLS_OUT = $savedTools
+  }
+
+  # --- 2. clean environment: no console variables, no kit folders on PATH, Git's link.exe first
+  #        when it exists, and a Cargo home that holds only the block written by "rust enable".
+  $label = ' rust    '
+  try {
+    $cleanHome = Join-Path $dir 'cargo-home-clean'
+    New-Item -ItemType Directory -Force -Path $cleanHome | Out-Null
+    [IO.File]::WriteAllText((Join-Path $cleanHome 'config.toml'), (($block -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
+    $path = @()
+    $gitBin = 'C:\Program Files\Git\usr\bin'
+    if (Test-Path -LiteralPath (Join-Path $gitBin 'link.exe')) { $path += $gitBin }
+    $path += @((Join-Path $env:SystemRoot 'system32'), $env:SystemRoot, $cargoBin)
+    $rustupHome = $env:RUSTUP_HOME
+    if (-not $rustupHome) { $rustupHome = Join-Path $env:USERPROFILE '.rustup' }
+    $clean = @{
+      SystemRoot = $env:SystemRoot; SystemDrive = $env:SystemDrive; windir = $env:SystemRoot; ComSpec = $env:ComSpec
+      TEMP = $env:TEMP; TMP = $env:TMP; USERPROFILE = $env:USERPROFILE; HOMEDRIVE = $env:HOMEDRIVE; HOMEPATH = $env:HOMEPATH
+      APPDATA = $env:APPDATA; LOCALAPPDATA = $env:LOCALAPPDATA; ProgramData = $env:ProgramData; USERNAME = $env:USERNAME
+      PATH = ($path -join ';'); CARGO_HOME = $cleanHome; RUSTUP_HOME = $rustupHome
+      FKCC_TOOLS_OUT = (Join-Path $dir 'tools-clean.txt'); CARGO_TERM_COLOR = 'never'
+    }
+    Write-Status "$label  cargo build with C code (clean environment, Cargo configuration only)"
+    $target = Join-Path $dir 'target-clean'
+    $r = Invoke-CleanProcess $tools.cargo @('build', '-q', '--manifest-path', $manifest, '--target-dir', $target) $clean $proj
+    if ($r.Code -ne 0) { throw "cargo build failed (exit code $($r.Code))" }
+    $r = Invoke-CleanProcess (Join-Path $target 'debug\fkcc_test.exe') @() $clean $proj
+    if ($r.Code -ne 0 -or ($r.Output -join '') -notmatch 'add\(2,3\)=5') { throw 'fkcc_test.exe gave a wrong result' }
+    $used = Get-Content -Path $clean.FKCC_TOOLS_OUT
+    foreach ($l in $used) { if ($l -match '^(CC|AR)=(.*)$' -and -not (Test-KitPath $Matches[2])) { throw "$($Matches[1]) was not the ForgeKitCC one: $($Matches[2])" } }
+    Write-Status "$label  checking which linker cargo used"
+    $r = Invoke-CleanProcess $tools.cargo @('rustc', '-q', '--manifest-path', $manifest, '--target-dir', $target, '--bin', 'fkcc_test', '--', '--print', 'link-args') $clean $proj
+    if ($r.Code -ne 0) { throw "cargo rustc --print link-args failed (exit code $($r.Code))" }
+    $linkLine = ($r.Output | Where-Object { $_ -match 'link\.exe' } | Select-Object -First 1)
+    $want = ($e.Link -replace '\\', '')
+    if (-not $linkLine -or (($linkLine -replace '\\', '') -notmatch [regex]::Escape($want))) { throw "cargo did not use the ForgeKitCC linker: $linkLine" }
+    Write-Status "$label  clean environment ok  (cargo used the ForgeKitCC link.exe, cl and lib)" 'Green' -Final
+  } catch {
+    $ok = $false
+    Write-Status "$label  clean environment FAILED: $(Get-ShortError $_)" 'Red' -Final
+    $script:LastOutput | Select-Object -Last 8 | ForEach-Object { Write-Detail "      $_" }
+    if (-not (Test-RustEnabled)) { Write-Detail '      This is what "forgekitcc rust enable" would give; the block was written to a temporary Cargo home for the test.' }
+  }
+  Remove-Dir $dir
+  if (-not $ok) { $h = Get-LogHint; if ($h) { Write-Summary "      $h" } }
+  return $ok
+}
+
 # Offer shown by status and verify. Interactive consoles can accept on the spot.
 function Show-PathAndVsWarnings {
   $issues = @(Get-UserPathIssues)
