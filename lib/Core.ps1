@@ -163,13 +163,79 @@ function Invoke-Tracked([string]$Exe, [string[]]$ArgList, [string]$WorkDir, [scr
 }
 
 # ============================================================ files
+# Directory junctions (the "current" aliases in msvc\) need care: PowerShell 5.1 walks into them
+# with -Recurse, and some builds of Remove-Item -Recurse empty the folder they point to.
+function Test-DirLink($Item) { return (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) }
+
+function Get-LinkTarget([string]$Path) {
+  try {
+    $t = (Get-Item -LiteralPath $Path -Force).Target
+    if ($t -is [array]) { $t = $t[0] }
+    return ([string]$t).TrimEnd('\')
+  } catch { return '' }
+}
+
+# Deletes a junction as a link: the folder it points to is never touched.
+function Remove-DirLink([string]$Path) { [IO.Directory]::Delete($Path) }
+
+# True for a junction that must not be walked: it points inside ForgeKitCC (an alias of a folder
+# that is walked anyway) or it is broken. A junction to somewhere else is treated as real content.
+function Test-SkipLink($Item) {
+  if (-not (Test-DirLink $Item)) { return $false }
+  $target = Get-LinkTarget $Item.FullName
+  if (-not $target -or -not (Test-Path -LiteralPath $target)) { return $true }
+  return (Test-OurDir $target)
+}
+
+# Files under a folder, without entering the aliases. Returns FileInfo objects.
+function Get-TreeFiles([string]$Dir) {
+  $files = New-Object 'System.Collections.Generic.List[object]'
+  $stack = New-Object 'System.Collections.Generic.Stack[string]'
+  $stack.Push($Dir)
+  while ($stack.Count -gt 0) {
+    $d = $stack.Pop()
+    foreach ($item in (Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue)) {
+      if ($item.PSIsContainer) { if (-not (Test-SkipLink $item)) { $stack.Push($item.FullName) } }
+      else { $files.Add($item) }
+    }
+  }
+  return , $files
+}
+
+# Junctions found under a folder (the aliases themselves), without entering them.
+function Get-TreeLinks([string]$Dir) {
+  $links = New-Object 'System.Collections.Generic.List[object]'
+  $stack = New-Object 'System.Collections.Generic.Stack[string]'
+  $stack.Push($Dir)
+  while ($stack.Count -gt 0) {
+    $d = $stack.Pop()
+    foreach ($item in (Get-ChildItem -LiteralPath $d -Directory -Force -ErrorAction SilentlyContinue)) {
+      if (Test-DirLink $item) { $links.Add($item) } else { $stack.Push($item.FullName) }
+    }
+  }
+  return , $links
+}
+
+# Deletes a folder. Junctions inside it (or the folder itself, if it is one) are removed as links.
+function Remove-Dir([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return }
+  $item = Get-Item -LiteralPath $Path -Force
+  if (Test-DirLink $item) { Remove-DirLink $Path; return }
+  foreach ($link in (Get-TreeLinks $Path)) { try { Remove-DirLink $link.FullName } catch { } }
+  Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Reset-Dir([string]$Path) {
-  if (Test-Path $Path) { Remove-Item $Path -Recurse -Force }
+  Remove-Dir $Path
+  if (Test-Path -LiteralPath $Path) { throw "cannot delete $Path" }
   New-Item -ItemType Directory -Path $Path | Out-Null
 }
 
-function Remove-Dir([string]$Path) {
-  if (Test-Path $Path) { Remove-Item $Path -Recurse -Force -ErrorAction SilentlyContinue }
+function Get-FolderBytes([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return [long]0 }
+  [long]$sum = 0
+  foreach ($f in (Get-TreeFiles $Path)) { $sum += $f.Length }
+  return $sum
 }
 
 # Swaps $Source into $Dest. The previous $Dest is kept until the swap succeeds and restored on failure.

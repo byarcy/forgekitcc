@@ -11,25 +11,81 @@ function Test-Pin($Version, [string]$Pin) {
   return ($s -eq $Pin -or $s.StartsWith("$Pin."))
 }
 
+# Folders inside msvc\ that hold one subfolder per version, and the name of the alias next to them.
+$MsvcVersionedParents = @('VC\Tools\MSVC', 'Windows Kits\10\bin', 'Windows Kits\10\Include', 'Windows Kits\10\Lib', 'Windows Kits\10\Source')
+$MsvcAlias = 'current'
+
+# Only names like 14.44.35207 or 10.0.26100.0 count as versions ("current" and "x.old" do not).
+function Test-VersionName([string]$Name) { return ($Name -match '^\d+(\.\d+)+$') }
+
+# Real version folders inside a parent, newest first. Aliases are ignored.
+function Get-VersionDirs([string]$Parent) {
+  if (-not (Test-Path -LiteralPath $Parent)) { return @() }
+  return @(Get-ChildItem -LiteralPath $Parent -Directory -Force | Where-Object { (Test-VersionName $_.Name) -and -not (Test-DirLink $_) } |
+    Sort-Object { [version]$_.Name } -Descending)
+}
+
+# The installed MSVC: versions (from version.json, or the newest folders), the real folders and the
+# stable paths to hand to other tools (the "current" aliases when they exist, the real folders if not).
 function Get-MsvcLayout {
   $t = Get-MsvcTool
   if (-not $t) { return $null }
   $root = Get-ToolDir $t
   $vcRoot = Join-Path $root 'VC\Tools\MSVC'
-  $sdkInc = Join-Path $root 'Windows Kits\10\Include'
-  if (-not (Test-Path $vcRoot)) { return $null }
-  $vc = Get-ChildItem $vcRoot -Directory | Where-Object { Get-Ver $_.Name } |
-    Sort-Object { Get-Ver $_.Name } -Descending | Select-Object -First 1
-  $sdk = $null
-  if (Test-Path $sdkInc) {
-    $sdk = Get-ChildItem $sdkInc -Directory | Where-Object { Get-Ver $_.Name } |
-      Sort-Object { Get-Ver $_.Name } -Descending | Select-Object -First 1
+  $sdkRoot = Join-Path $root 'Windows Kits\10'
+  if (-not (Test-Path -LiteralPath $vcRoot)) { return $null }
+  $vc = ''; $sdk = ''
+  $json = Join-Path $root 'version.json'
+  if (Test-Path -LiteralPath $json) {
+    try { $v = Get-Content -Raw -LiteralPath $json | ConvertFrom-Json; $vc = [string](Get-Prop $v 'msvc' ''); $sdk = [string](Get-Prop $v 'sdk' '') } catch { }
   }
+  if (-not $vc -or -not (Test-Path -LiteralPath (Join-Path $vcRoot $vc))) {
+    $vc = ''
+    $d = @(Get-VersionDirs $vcRoot | Select-Object -First 1)
+    if ($d.Count -gt 0) { $vc = $d[0].Name }
+  }
+  if (-not $sdk -or -not (Test-Path -LiteralPath (Join-Path $sdkRoot "Include\$sdk"))) {
+    $sdk = ''
+    $d = @(Get-VersionDirs (Join-Path $sdkRoot 'Include') | Select-Object -First 1)
+    if ($d.Count -gt 0) { $sdk = $d[0].Name }
+  }
+  $links = Test-MsvcLinks $root $vc $sdk
+  $vcName = $vc; $sdkName = $sdk
+  if ($links) { $vcName = $MsvcAlias; $sdkName = $MsvcAlias }
   return [pscustomobject]@{
     Root       = $root
-    VcVersion  = $(if ($vc) { $vc.Name } else { '' })
-    SdkVersion = $(if ($sdk) { $sdk.Name } else { '' })
+    VcVersion  = $vc
+    SdkVersion = $sdk
     Setup      = (Join-Path $root 'setup_x64.bat')
+    Links      = $links                                   # $false = versioned paths are in use (plan B)
+    VcDir      = (Join-Path $vcRoot $vc)                  # real folder of the active version
+    VcToolsDir = (Join-Path $vcRoot $vcName)              # stable path (alias when available)
+    SdkDir     = $sdkRoot
+    SdkBin     = (Join-Path $sdkRoot "bin\$sdkName")
+    SdkInclude = (Join-Path $sdkRoot "Include\$sdkName")
+    SdkLib     = (Join-Path $sdkRoot "Lib\$sdkName")
+  }
+}
+
+# Paths and variables that describe the active MSVC with stable names (what setup_x64.bat sets,
+# built from the aliases). Used by the build console, by "rust enable" and by verify.
+function Get-MsvcEnv($m) {
+  if (-not $m -or -not $m.VcVersion) { return $null }
+  $bins = @((Join-Path $m.VcToolsDir 'bin\Hostx64\x64'))
+  $includes = @((Join-Path $m.VcToolsDir 'include'))
+  $libs = @((Join-Path $m.VcToolsDir 'lib\x64'))
+  if ($m.SdkVersion) {
+    $bins += @((Join-Path $m.SdkBin 'x64'), (Join-Path $m.SdkBin 'x64\ucrt'))
+    foreach ($d in 'ucrt', 'shared', 'um', 'winrt', 'cppwinrt') { $includes += (Join-Path $m.SdkInclude $d) }
+    $libs += @((Join-Path $m.SdkLib 'ucrt\x64'), (Join-Path $m.SdkLib 'um\x64'))
+  }
+  return [pscustomobject]@{
+    Bin      = $bins
+    Include  = $includes
+    Lib      = $libs
+    Cl       = (Join-Path $bins[0] 'cl.exe')
+    Link     = (Join-Path $bins[0] 'link.exe')
+    LibExe   = (Join-Path $bins[0] 'lib.exe')
   }
 }
 
@@ -142,19 +198,31 @@ function Format-Ver($t, $Info) {
 }
 
 # ============================================================ cached state
-function Save-State([string[]]$Pending) {
+# state.json holds the last update check (checked, pending) and the kit's folder (root), which is
+# how ForgeKitCC notices that it was moved.
+function Read-State {
+  try { if (Test-Path $StateFile) { return (Get-Content -Raw $StateFile | ConvertFrom-Json) } } catch { }
+  return $null
+}
+
+# Merges values into state.json. A $null value removes the key.
+function Write-State([hashtable]$Values) {
   try {
-    @{ checked = (Get-Date).ToString('o'); pending = @($Pending) } | ConvertTo-Json |
-      Set-Content -Path $StateFile -Encoding ASCII
+    $h = [ordered]@{}
+    $s = Read-State
+    if ($s) { foreach ($p in $s.PSObject.Properties) { $h[$p.Name] = $p.Value } }
+    foreach ($k in $Values.Keys) { if ($null -eq $Values[$k]) { $h.Remove($k) } else { $h[$k] = $Values[$k] } }
+    [IO.File]::WriteAllText($StateFile, (($h | ConvertTo-Json) + "`r`n"), (New-Object Text.UTF8Encoding $false))
   } catch { }
 }
 
+function Save-State([string[]]$Pending) { Write-State @{ checked = (Get-Date).ToString('o'); pending = @($Pending) } }
+function Clear-StateChecks { Write-State @{ checked = $null; pending = $null } }
+
 function Get-CachedPending {
   try {
-    if (Test-Path $StateFile) {
-      $s = Get-Content -Raw $StateFile | ConvertFrom-Json
-      return @($s.pending | Where-Object { $_ })
-    }
+    $s = Read-State
+    if ($s) { return @($s.pending | Where-Object { $_ }) }
   } catch { }
   return @()
 }
@@ -203,8 +271,8 @@ function Show-Status {
 function Invoke-Notify {
   try {
     $pending = $null
-    if (Test-Path $StateFile) {
-      $s = Get-Content -Raw $StateFile | ConvertFrom-Json
+    $s = Read-State
+    if ($s -and (Get-Prop $s 'checked')) {
       if (((Get-Date) - [datetime]$s.checked).TotalDays -lt $CheckIntervalDays) { $pending = @($s.pending | Where-Object { $_ }) }
     }
     if ($null -eq $pending) {

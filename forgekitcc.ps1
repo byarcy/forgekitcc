@@ -76,7 +76,7 @@ Logs: logs\   Settings: tools.json   Guide: GUIDE.md
 $internal = $Command -like 'internal-*'
 try {
   $script:Tools = @(Import-Config)
-  if (-not $internal -and $Command -notin @('help', 'version')) { Start-Log (@($Command) + @($Rest) -join ' ') }
+  if (-not $internal -and $Command -notin @('help', 'version')) { Start-Log (@($Command) + @($Rest) -join ' '); Sync-KitLocation }
 
   $ok = $true
   switch ($Command.ToLower()) {

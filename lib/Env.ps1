@@ -2,36 +2,54 @@
 
 # Extra variables set in the build console, on top of what MSVC's setup_x64.bat sets.
 # They help other tools (Rust/cargo, Python setuptools, CMake) use the portable MSVC.
-function Get-CompatVars {
+# Paths use the "current" aliases when they exist, so nothing that copies them breaks on an update.
+function Get-CompatVars([switch]$MsvcOnly) {
   $vars = [ordered]@{}
   $m = Get-MsvcLayout
   if ($m -and $m.VcVersion) {
-    $vc  = Join-Path $m.Root 'VC'
-    $sdk = Join-Path $m.Root 'Windows Kits\10'
     $vars['VSINSTALLDIR']        = "$($m.Root)\"
-    $vars['VCINSTALLDIR']        = "$vc\"
-    $vars['VCToolsInstallDir']   = (Join-Path $vc "Tools\MSVC\$($m.VcVersion)") + '\'
+    $vars['VCINSTALLDIR']        = (Join-Path $m.Root 'VC') + '\'
+    $vars['VCToolsInstallDir']   = "$($m.VcToolsDir)\"
     $vars['VCToolsVersion']      = $m.VcVersion
     $vars['VisualStudioVersion'] = '17.0'
     $vars['VSCMD_ARG_HOST_ARCH'] = 'x64'
     $vars['VSCMD_ARG_TGT_ARCH']  = 'x64'
     if ($m.SdkVersion) {
-      $vars['WindowsSdkDir']      = "$sdk\"
-      $vars['WindowsSDKVersion']  = "$($m.SdkVersion)\"
-      $vars['UniversalCRTSdkDir'] = "$sdk\"
-      $vars['UCRTVersion']        = $m.SdkVersion
+      $vars['WindowsSdkDir']        = "$($m.SdkDir)\"
+      $vars['WindowsSDKVersion']    = "$($m.SdkVersion)\"
+      $vars['WindowsSdkBinPath']    = (Join-Path $m.SdkDir 'bin') + '\'
+      $vars['WindowsSdkVerBinPath'] = "$($m.SdkBin)\"
+      $vars['UniversalCRTSdkDir']   = "$($m.SdkDir)\"
+      $vars['UCRTVersion']          = $m.SdkVersion
     }
+    if ($MsvcOnly) { return $vars }
     $vars['DISTUTILS_USE_SDK'] = '1'      # Python setuptools: use cl/link from PATH
     $vars['MSSdk']             = '1'
   }
+  if ($MsvcOnly) { return $vars }
   $vars['CMAKE_GENERATOR'] = 'Ninja'      # default generator when a project does not choose one
   $vars['FORGEKITCC_ENV']  = '1'
   return $vars
 }
 
+# Called at startup. When the kit folder was moved, the aliases (which store absolute paths) are
+# retargeted and everything written outside the kit is regenerated. Never throws.
+function Sync-KitLocation {
+  try {
+    $s = Read-State
+    $old = ''
+    if ($s) { $old = [string](Get-Prop $s 'root' '') }
+    if ($old -ieq $Root) { return }
+    if ($old) { Write-Log 'INFO' "ForgeKitCC was moved from $old to $Root." }
+    [void](Initialize-MsvcLayout)
+    Write-State @{ root = $Root }
+  } catch { Write-Log 'WARN' "Sync-KitLocation: $($_.Exception.Message)" }
+}
+
 # Lines read by forgekitcc.bat ("NAME=VALUE").
 function Write-EnvLines {
-  $m = Get-MsvcLayout
+  Sync-KitLocation
+  $m = Initialize-MsvcLayout
   if (-not $m -or -not (Test-Path $m.Setup)) { return }   # nothing is set when MSVC is missing
   Write-Output "FKCC_SETUP=$($m.Setup)"
   Write-Output ("FKCC_PATHS=" + ((Get-OurDirs) -join ';'))
@@ -41,7 +59,7 @@ function Write-EnvLines {
 
 # Loads the same environment into this PowerShell process (used by the test build).
 function Import-BuildEnv {
-  $m = Get-MsvcLayout
+  $m = Initialize-MsvcLayout
   if (-not $m -or -not (Test-Path $m.Setup)) { throw 'MSVC is not installed. Run: forgekitcc update' }
   New-Item -ItemType Directory -Force -Path $DownloadDir | Out-Null
   $dump = Join-Path $DownloadDir 'dump_env.cmd'

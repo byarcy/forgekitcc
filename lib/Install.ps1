@@ -53,11 +53,12 @@ function Get-FileSha256([string]$Path, $Algorithm) {
   finally { $fs.Dispose() }
 }
 
+# The "current" aliases in msvc\ are skipped, so no file is listed or counted twice.
 function Get-ToolFiles($t) {
   $dir = (Get-ToolDir $t).TrimEnd('\', '/')
   $excludes = Get-Excludes $t
   $result = New-Object 'System.Collections.Generic.List[object]'
-  foreach ($f in (Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+  foreach ($f in (Get-TreeFiles $dir)) {
     $rel = $f.FullName.Substring($dir.Length + 1)
     if (-not (Test-Excluded $rel $excludes)) { $result.Add([pscustomobject]@{ Rel = $rel; File = $f }) }
   }
@@ -214,11 +215,134 @@ function Confirm-MsvcLicense {
   $script:AcceptLicense = $true
 }
 
-function Get-FolderBytes([string]$Path) {
-  if (-not (Test-Path $Path)) { return [long]0 }
-  $sum = (Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-  if ($sum) { return [long]$sum }
-  return [long]0
+# ============================================================ MSVC layout
+# Real folders keep the names portable-msvc.py gives them (VC\Tools\MSVC\<version>, Windows Kits\10\
+# bin|Include|Lib\<SDK version>): tools such as clang-cl /winsysroot pick the highest version by name.
+# Next to them, "current" junctions point to the active version, so paths written outside the kit
+# (user PATH, Cargo configuration) never contain a version number. Two version files complete it:
+# VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt (same file and format as Visual Studio)
+# and version.json (read by ForgeKitCC instead of guessing from folder names).
+
+# The four aliases and where they must point for the given versions.
+function Get-MsvcLinks([string]$Root, [string]$Vc, [string]$Sdk) {
+  $links = @()
+  if ($Vc) { $links += [pscustomobject]@{ Path = (Join-Path $Root "VC\Tools\MSVC\$MsvcAlias"); Target = (Join-Path $Root "VC\Tools\MSVC\$Vc") } }
+  if ($Sdk) {
+    foreach ($d in 'bin', 'Include', 'Lib') {
+      $links += [pscustomobject]@{ Path = (Join-Path $Root "Windows Kits\10\$d\$MsvcAlias"); Target = (Join-Path $Root "Windows Kits\10\$d\$Sdk") }
+    }
+  }
+  return $links
+}
+
+function Test-MsvcLink($Link) {
+  if (-not (Test-Path -LiteralPath $Link.Path)) { return $false }
+  $item = Get-Item -LiteralPath $Link.Path -Force
+  if (-not (Test-DirLink $item)) { return $false }
+  return ((Get-LinkTarget $Link.Path) -ieq $Link.Target.TrimEnd('\'))
+}
+
+# True when every alias exists and points to the active version.
+function Test-MsvcLinks([string]$Root, [string]$Vc, [string]$Sdk) {
+  $links = @(Get-MsvcLinks $Root $Vc $Sdk)
+  if ($links.Count -eq 0) { return $false }
+  foreach ($l in $links) { if (-not (Test-MsvcLink $l)) { return $false } }
+  return $true
+}
+
+# Creates or retargets the aliases. Returns $false when the drive cannot hold junctions
+# (FAT32, exFAT, network shares): ForgeKitCC then uses the versioned paths everywhere.
+function Set-MsvcLinks([string]$Root, [string]$Vc, [string]$Sdk) {
+  $ok = $true
+  foreach ($l in (Get-MsvcLinks $Root $Vc $Sdk)) {
+    if (Test-MsvcLink $l) { continue }
+    if (-not (Test-Path -LiteralPath $l.Target)) { $ok = $false; continue }
+    try {
+      if (Test-Path -LiteralPath $l.Path) {
+        $item = Get-Item -LiteralPath $l.Path -Force
+        if (Test-DirLink $item) { Remove-DirLink $l.Path }
+        else { throw "$($l.Path) is a real folder, not an alias" }
+      }
+      New-Item -ItemType Junction -Path $l.Path -Target $l.Target -ErrorAction Stop | Out-Null
+      Write-Log 'INFO' "Alias $($l.Path) -> $($l.Target)"
+    } catch {
+      Write-Log 'WARN' "Cannot create the alias $($l.Path): $($_.Exception.Message)"
+      $ok = $false
+    }
+  }
+  return $ok
+}
+
+# $InstallDate is given right after an install; otherwise the date already in version.json is kept.
+function Write-MsvcVersionFiles([string]$Root, [string]$Vc, [string]$Sdk, [string]$InstallDate = '') {
+  $build = Join-Path $Root 'VC\Auxiliary\Build'
+  New-Item -ItemType Directory -Force -Path $build | Out-Null
+  $txt = Join-Path $build 'Microsoft.VCToolsVersion.default.txt'
+  $want = "$Vc`r`n"
+  if (-not (Test-Path -LiteralPath $txt) -or [IO.File]::ReadAllText($txt) -ne $want) {
+    [IO.File]::WriteAllText($txt, $want, [Text.Encoding]::ASCII)
+  }
+  $json = Join-Path $Root 'version.json'
+  $cur = $null
+  if (Test-Path -LiteralPath $json) { try { $cur = Get-Content -Raw -LiteralPath $json | ConvertFrom-Json } catch { } }
+  if (-not $InstallDate -and $cur -and (Get-Prop $cur 'msvc') -eq $Vc -and (Get-Prop $cur 'sdk') -eq $Sdk) { return }
+  if (-not $InstallDate) { $InstallDate = [string](Get-Prop $cur 'installed' '') }
+  if (-not $InstallDate) { $InstallDate = (Get-Date).ToString('s') }
+  $text = "{`r`n  `"msvc`": `"$Vc`",`r`n  `"sdk`": `"$Sdk`",`r`n  `"host`": `"x64`",`r`n  `"target`": `"x64`",`r`n  `"installed`": `"$InstallDate`",`r`n  `"forgekitcc`": `"$AppVersion`"`r`n}`r`n"
+  [IO.File]::WriteAllText($json, $text, [Text.Encoding]::ASCII)
+}
+
+# Completes an existing MSVC install (aliases and version files) without downloading anything.
+# Safe to call often: it changes nothing when everything is in place. Never throws.
+function Initialize-MsvcLayout {
+  try {
+    $m = Get-MsvcLayout
+    if (-not $m -or -not $m.VcVersion) { return $m }
+    if ($m.Links -and (Test-Path -LiteralPath (Join-Path $m.Root 'version.json'))) { return $m }
+    Write-MsvcVersionFiles $m.Root $m.VcVersion $m.SdkVersion
+    if (-not (Set-MsvcLinks $m.Root $m.VcVersion $m.SdkVersion)) { Write-Log 'WARN' 'MSVC aliases unavailable; using versioned paths.' }
+  } catch { Write-Log 'WARN' "Cannot complete the MSVC layout: $($_.Exception.Message)" }
+  return (Get-MsvcLayout)
+}
+
+# Old MSVC and SDK versions that are no longer active. Each returns the folder's path.
+function Get-StaleMsvcDirs {
+  $m = Get-MsvcLayout
+  if (-not $m -or -not $m.VcVersion) { return @() }
+  $stale = @()
+  foreach ($parent in $MsvcVersionedParents) {
+    $p = Join-Path $m.Root $parent
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    $keep = $m.SdkVersion
+    if ($parent -eq 'VC\Tools\MSVC') { $keep = $m.VcVersion }
+    foreach ($d in (Get-ChildItem -LiteralPath $p -Directory -Force)) {
+      if (Test-DirLink $d) { continue }
+      if ($d.Name -ieq $keep) { continue }
+      if ((Test-VersionName $d.Name) -or $d.Name -like '*.old') { $stale += $d.FullName }
+    }
+  }
+  return $stale
+}
+
+# Moves the freshly downloaded tree into msvc\ one piece at a time. Version folders are swapped
+# whole, everything else is merged, and the aliases are retargeted only once the new version is in
+# place. The old version is deleted last, so a failure halfway leaves the working version active.
+function Merge-MsvcTree([string]$Src, [string]$Dest, [string]$Rel = '') {
+  foreach ($item in (Get-ChildItem -LiteralPath $Src -Force)) {
+    $childRel = $item.Name
+    if ($Rel) { $childRel = "$Rel\$($item.Name)" }
+    $target = Join-Path $Dest $childRel
+    if ($item.PSIsContainer) {
+      if ($MsvcVersionedParents -contains $Rel) { Replace-Dir $item.FullName $target }
+      else {
+        if ((Test-Path -LiteralPath $target) -and (Test-DirLink (Get-Item -LiteralPath $target -Force))) { Remove-DirLink $target }
+        if (-not (Test-Path -LiteralPath $target)) { New-Item -ItemType Directory -Path $target | Out-Null }
+        Merge-MsvcTree $item.FullName $Dest $childRel
+      }
+    } else {
+      Move-Item -LiteralPath $item.FullName -Destination $target -Force
+    }
+  }
 }
 
 function Install-Msvc($t, [string]$Label) {
@@ -248,14 +372,26 @@ function Install-Msvc($t, [string]$Label) {
   }
   $out = Join-Path $work 'msvc'
   if (-not (Test-Path (Join-Path $out 'setup_x64.bat'))) { throw 'the MSVC download did not finish' }
+  $newVc = @(Get-VersionDirs (Join-Path $out 'VC\Tools\MSVC') | Select-Object -First 1)
+  $newSdk = @(Get-VersionDirs (Join-Path $out 'Windows Kits\10\Include') | Select-Object -First 1)
+  if ($newVc.Count -eq 0 -or $newSdk.Count -eq 0) { throw 'unexpected layout in the MSVC download' }
 
   Write-Status "$Label  installing"
-  Replace-Dir $out (Get-ToolDir $t)
+  $dest = Get-ToolDir $t
+  if (Test-Path -LiteralPath $dest) { Merge-MsvcTree $out $dest } else { Move-Item -LiteralPath $out -Destination $dest }
   Remove-Dir $work
-  $ver = '?'
-  $m = Get-MsvcLayout
-  if ($m) { $ver = $m.VcVersion }
-  Write-Manifest $t $ver $Label
+  Write-MsvcVersionFiles $dest $newVc[0].Name $newSdk[0].Name (Get-Date).ToString('s')
+  [void](Set-MsvcLinks $dest $newVc[0].Name $newSdk[0].Name)
+
+  # Only now is the previous version removed. If a console still uses it, it stays until "clean".
+  foreach ($old in (Get-StaleMsvcDirs)) {
+    Remove-Dir $old
+    if (Test-Path -LiteralPath $old) {
+      Write-Log 'WARN' "Old version still in use: $old"
+      $script:Notes += "The previous MSVC version is still in use and was kept. Close the consoles that use it and run: forgekitcc clean"
+    }
+  }
+  Write-Manifest $t $newVc[0].Name $Label
 }
 
 # ============================================================ update / install / repair
@@ -327,7 +463,8 @@ function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force) 
     $hint = Get-LogHint
     if ($hint) { Write-Summary "      $hint" }
   }
-  if (Test-Path $StateFile) { Remove-Item $StateFile -Force -ErrorAction SilentlyContinue }
+  [void](Initialize-MsvcLayout)   # existing installs get their aliases here, without a download
+  Clear-StateChecks
   return ($failed.Count -eq 0)
 }
 
@@ -336,6 +473,7 @@ function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force) 
 function Invoke-Verify([string[]]$Wanted, [switch]$Full) {
   $bad = @()
   $noManifest = @()
+  [void](Initialize-MsvcLayout)   # existing installs get their aliases here, without a download
   foreach ($t in (Select-Tools $Wanted)) {
     $label = " {0,-7}" -f $t.name
     Write-Status "$label  checking"
@@ -371,11 +509,17 @@ function Invoke-Verify([string[]]$Wanted, [switch]$Full) {
 # ============================================================ clean
 function Invoke-Clean {
   $targets = @($DownloadDir)
-  $targets += @(Get-ChildItem $Root -Directory | Where-Object { $_.Name -like '_tmp_*' -or $_.Name -like '*.old' } |
+  $targets += @(Get-ChildItem $Root -Directory -Force | Where-Object { -not (Test-DirLink $_) -and ($_.Name -like '_tmp_*' -or $_.Name -like '*.old') } |
     ForEach-Object { $_.FullName })
-  $bytes = [long]0; $n = 0
+  $targets += @(Get-StaleMsvcDirs)   # previous MSVC versions kept because they were in use
+  $bytes = [long]0; $n = 0; $kept = @()
   foreach ($p in $targets) {
-    if (Test-Path $p) { $bytes += Get-FolderBytes $p; Remove-Dir $p; $n++ }
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    $size = Get-FolderBytes $p
+    Remove-Dir $p
+    if (Test-Path -LiteralPath $p) { $kept += $p; continue }
+    $bytes += $size; $n++
   }
   Write-Summary "Removed $n temporary folder(s), $(Format-MB $bytes) MB freed." 'Green'
+  foreach ($k in $kept) { Write-Warn "Still in use, not removed: $k" }
 }
