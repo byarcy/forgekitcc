@@ -42,7 +42,6 @@ if not defined FKCC_SETUP (
   echo MSVC is not installed. Run: forgekitcc update
   exit /b 1
 )
-call "%FKCC_SETUP%" >nul
 set "PATH=%FKCC_PATHS%;%PATH%"
 set "FKCC_SETUP="
 set "FKCC_PATHS="

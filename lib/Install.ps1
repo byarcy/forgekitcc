@@ -396,8 +396,22 @@ function Install-Msvc($t, [string]$Label) {
 }
 
 # ============================================================ update / install / repair
+# The build console passes paths through cmd, which uses the console (OEM) code page. Spaces and
+# Latin accents are fine; characters outside that code page would reach cmd as "?".
+function Test-RootPathEncoding {
+  try {
+    $oem = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
+    if ($oem.GetString($oem.GetBytes($Root)) -ne $Root) {
+      Write-Warn "The folder name '$Root' has characters the console code page ($($oem.CodePage)) cannot show. The build console and 'forgekitcc run' will not work from here: move ForgeKitCC to a plain path such as D:\forgekitcc."
+      return $false
+    }
+  } catch { }
+  return $true
+}
+
 function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force) {
   Assert-SystemTools
+  [void](Test-RootPathEncoding)
   $selected = @(Select-Tools $Wanted)
   $script:Notes = @()
 
@@ -475,6 +489,7 @@ function Invoke-Verify([string[]]$Wanted, [switch]$Full) {
   $bad = @()
   $noManifest = @()
   [void](Initialize-MsvcLayout)   # existing installs get their aliases here, without a download
+  if (-not (Test-RootPathEncoding)) { $bad += 'path' }
   foreach ($t in (Select-Tools $Wanted)) {
     $label = " {0,-7}" -f $t.name
     Write-Status "$label  checking"

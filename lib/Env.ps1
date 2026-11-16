@@ -41,36 +41,43 @@ function Sync-KitLocation {
     if ($s) { $old = [string](Get-Prop $s 'root' '') }
     if ($old -ieq $Root) { return }
     if ($old) { Write-Log 'INFO' "ForgeKitCC was moved from $old to $Root." }
+    Write-State @{ root = $Root }
     [void](Initialize-MsvcLayout)
     if ($old) { Sync-RustConfig }
-    Write-State @{ root = $Root }
   } catch { Write-Log 'WARN' "Sync-KitLocation: $($_.Exception.Message)" }
 }
 
-# Lines read by forgekitcc.bat ("NAME=VALUE").
-function Write-EnvLines {
+# The whole build environment as NAME=VALUE pairs: the same INCLUDE, LIB and PATH entries that
+# msvc\setup_x64.bat sets, built from the "current" aliases, plus the variables above.
+# (setup_x64.bat itself is not called: it would put the versioned paths back.)
+function Get-BuildEnvLines {
   Sync-KitLocation
   $m = Initialize-MsvcLayout
-  if (-not $m -or -not (Test-Path $m.Setup)) { return }   # nothing is set when MSVC is missing
-  Write-Output "FKCC_SETUP=$($m.Setup)"
-  Write-Output ("FKCC_PATHS=" + ((Get-OurDirs) -join ';'))
+  if (-not $m -or -not $m.VcVersion -or -not (Test-Path $m.Setup)) { return @() }   # nothing when MSVC is missing
+  $e = Get-MsvcEnv $m
+  $lines = @("FKCC_SETUP=$($m.Setup)")
+  $lines += 'FKCC_PATHS=' + ((@(Get-OurDirs) + @($e.Bin)) -join ';')
+  $lines += 'INCLUDE=' + ($e.Include -join ';')
+  $lines += 'LIB=' + ($e.Lib -join ';')
   $vars = Get-CompatVars
-  foreach ($k in $vars.Keys) { Write-Output "$k=$($vars[$k])" }
+  foreach ($k in $vars.Keys) { $lines += "$k=$($vars[$k])" }
+  return $lines
 }
 
-# Loads the same environment into this PowerShell process (used by the test build).
+# Lines read by forgekitcc.bat.
+function Write-EnvLines { Get-BuildEnvLines | ForEach-Object { Write-Output $_ } }
+
+# Loads the same environment into this PowerShell process (used by the test builds and "code").
 function Import-BuildEnv {
-  $m = Initialize-MsvcLayout
-  if (-not $m -or -not (Test-Path $m.Setup)) { throw 'MSVC is not installed. Run: forgekitcc update' }
-  New-Item -ItemType Directory -Force -Path $DownloadDir | Out-Null
-  $dump = Join-Path $DownloadDir 'dump_env.cmd'
-  Set-Content -Path $dump -Encoding ASCII -Value @('@echo off', "call `"$($m.Setup)`" >nul 2>&1", 'set')
-  foreach ($line in (Invoke-Capture 'cmd.exe' @('/d', '/c', $dump))) {
-    if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
+  $lines = @(Get-BuildEnvLines)
+  if ($lines.Count -eq 0) { throw 'MSVC is not installed. Run: forgekitcc update' }
+  foreach ($line in $lines) {
+    if ($line -notmatch '^([^=]+)=(.*)$') { continue }
+    $k = $Matches[1]; $v = $Matches[2]
+    if ($k -eq 'FKCC_SETUP') { continue }
+    if ($k -eq 'FKCC_PATHS') { $env:Path = $v + ';' + $env:Path; continue }
+    [Environment]::SetEnvironmentVariable($k, $v, 'Process')
   }
-  $vars = Get-CompatVars
-  foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k], 'Process') }
-  $env:Path = ((Get-OurDirs) -join ';') + ';' + $env:Path
 }
 
 # Builds and runs a small C++ program with clang-cl and with cl.
