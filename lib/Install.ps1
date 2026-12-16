@@ -14,7 +14,7 @@ function Expand-Download([string]$File, [string]$Dest) {
     )
     Invoke-Capture (Get-ToolPython) @('-I', $helper, $File, $Dest) | Out-Null
   } else {
-    Invoke-Capture 'tar.exe' @('-xf', $File, '-C', $Dest) | Out-Null
+    Invoke-Capture $TarExe @('-xf', $File, '-C', $Dest) | Out-Null
   }
 }
 
@@ -345,7 +345,7 @@ function Merge-MsvcTree([string]$Src, [string]$Dest, [string]$Rel = '') {
   }
 }
 
-function Install-Msvc($t, [string]$Label) {
+function Install-Msvc($t, $Latest, [string]$Label) {
   $py = Get-ToolPython
   Update-MsvcScript
   Confirm-MsvcLicense
@@ -355,9 +355,7 @@ function Install-Msvc($t, [string]$Label) {
   New-Item -ItemType Directory -Force -Path $work | Out-Null
   Remove-Dir (Join-Path $work 'msvc')
 
-  $pin = [string](Get-Prop $t 'pin' '')
-  $argList = @('-I', $MsvcScript, '--accept-license')
-  if ($pin) { $argList += @('--msvc-version', $pin) }
+  $argList = @('-I', $MsvcScript, '--accept-license', '--msvc-version', "$($Latest.Version)")
   $ctx = @{ Label = $Label; Work = $work; Tick = 0; Mb = '0' }
   $tick = {
     param($elapsed, $c)
@@ -409,11 +407,44 @@ function Test-RootPathEncoding {
   return $true
 }
 
-function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force) {
+# One line per tool with what the search found: installed version -> version to install.
+function Show-UpdatePlan([object[]]$Found) {
+  if ($Found.Count -eq 0) { return }
+  Write-Info 'Versions found:'
+  foreach ($f in $Found) {
+    $from = 'not installed'
+    if ($f.Installed) { $from = Format-Ver $f.Tool $f.Installed }
+    $color = ''
+    if ($f.Install) {
+      $color = 'Yellow'
+      if ($f.Latest) {
+        $line = "$from -> $(Format-Ver $f.Tool $f.Latest)"
+        if ([long](Get-Prop $f.Latest 'Size' 0) -gt 0) { $line += "  ($(Format-Size $f.Latest.Size))" }
+      } else {
+        $line = "$from -> newest"
+        if (Get-Prop $f.Tool 'pin' '') { $line = "$from -> $($f.Tool.pin)" }
+        $line += '  (searched after installing Python)'
+      }
+    }
+    elseif ($f.Latest) { $line = "$from  up to date" }
+    else { $line = "$from  not checked (needs Python)" }
+    $note = Get-PinNote $f.Tool $f.Latest
+    if ($note) { $line += "  [$note]" }
+    Write-Out (" {0,-7} {1}" -f $f.Tool.name, $line) $color
+  }
+  Write-Info ''
+}
+
+# Searches the newest versions, shows them and installs what is needed.
+# -Ask waits for a confirmation before downloading. $Exact names the tools whose version was chosen
+# by the user, which -MissingOnly must not skip. $script:NotUpdated ends up with the tools that were
+# left as they were.
+function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force, [switch]$Ask, [string[]]$Exact = @()) {
   Assert-SystemTools
   [void](Test-RootPathEncoding)
   $selected = @(Select-Tools $Wanted)
   $script:Notes = @()
+  $script:NotUpdated = @($selected | ForEach-Object { $_.name })
 
   Write-Status 'Checking internet connection...'
   if (-not (Test-Internet)) {
@@ -422,40 +453,64 @@ function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force) 
     return $false
   }
 
-  Write-Status 'Checking versions...'
-  $plan = @(); $failed = @()
+  $found = @(); $failed = @()
   foreach ($t in $selected) {
+    Write-Status "Searching the newest versions...  $($t.name)"
     $inst = Get-Installed $t
-    if ($MissingOnly -and $inst) { continue }
-    if ($t.type -eq 'msvc' -and (-not $inst -or $Force)) {
-      # Python may not be installed yet; the MSVC version is resolved when it is installed.
-      $plan += [pscustomobject]@{ Tool = $t; Latest = $null }
+    if ($MissingOnly -and $inst -and $Exact -notcontains $t.name) { continue }
+    # The MSVC list needs Python. Until it is installed, that search waits.
+    if ($t.type -eq 'msvc' -and -not (Test-ToolPresent (Get-PythonTool))) {
+      $need = (-not $inst -or $Force -or $Exact -contains $t.name)
+      $found += [pscustomobject]@{ Tool = $t; Installed = $inst; Latest = $null; Install = $need }
       continue
     }
     try { $lat = Get-Latest $t }
     catch { $failed += [pscustomobject]@{ Tool = $t.name; Reason = (Get-ShortError $_) }; continue }
-    if (-not $lat) { $failed += [pscustomobject]@{ Tool = $t.name; Reason = 'no Windows build found' }; continue }
-    if ($Force -or (Test-NeedsUpdate $t $inst $lat)) { $plan += [pscustomobject]@{ Tool = $t; Latest = $lat } }
+    if (-not $lat) {
+      $reason = 'no Windows build found'
+      if (Get-Prop $t 'pin' '') { $reason = "version $($t.pin) was not found. See: forgekitcc versions $($t.name)" }
+      $failed += [pscustomobject]@{ Tool = $t.name; Reason = $reason }
+      continue
+    }
+    $found += [pscustomobject]@{ Tool = $t; Installed = $inst; Latest = $lat; Install = [bool]($Force -or (Test-NeedsUpdate $t $inst $lat)) }
   }
   Clear-StatusLine
+  Show-UpdatePlan $found
+  $plan = @($found | Where-Object { $_.Install })
 
   if ($plan.Count -eq 0 -and $failed.Count -eq 0) {
-    if ($MissingOnly) { Write-Summary 'Nothing is missing.' 'Green' } else { Write-Summary 'Everything is up to date.' 'Green' }
-    if (-not $MissingOnly) { Save-State @() }
+    if ($MissingOnly -and $Exact.Count -eq 0) { Write-Summary 'Nothing is missing.' 'Green' } else { Write-Summary 'Everything is up to date.' 'Green' }
+    if (-not $MissingOnly) {
+      $names = $script:NotUpdated
+      if ($Wanted) { Write-State @{ pending = @(Get-CachedPending | Where-Object { $names -notcontains $_ }) } } else { Save-State @() }
+    }
+    $script:NotUpdated = @()
     return $true
   }
 
   foreach ($f in $failed) { Write-Status (" {0,-7} FAILED: {1}" -f $f.Tool, $f.Reason) 'Red' -Final }
-
+  if ($Ask -and $plan.Count -gt 0) {
+    if (-not (Confirm-Menu "Download and install $(($plan | ForEach-Object { $_.Tool.name }) -join ', ')?")) {
+      Write-Summary 'Nothing was changed.'
+      return $true
+    }
+    Write-Info ''
+  }
   $done = 0; $i = 0
   foreach ($p in $plan) {
     $i++
     $t = $p.Tool
-    if ($p.Latest) { $ver = "$($p.Latest.Version)" } else { $ver = [string](Get-Prop $t 'pin' 'latest') }
+    if ($p.Latest) { $ver = "$($p.Latest.Version)" } else { $ver = [string](Get-Prop $t 'pin' '') }
     $label = " [{0}/{1}] {2,-7}{3,-10}" -f $i, $plan.Count, $t.name, $ver
-    Write-Log 'INFO' "--- $($t.name) $ver"
     try {
-      if ($t.type -eq 'msvc') { Install-Msvc $t $label } else { Install-Archive $t $p.Latest $label }
+      if (-not $p.Latest) {
+        Write-Status "$label  searching the newest version"
+        $p.Latest = Get-Latest $t
+        $ver = "$($p.Latest.Version)"
+        $label = " [{0}/{1}] {2,-7}{3,-10}" -f $i, $plan.Count, $t.name, $ver
+      }
+      Write-Log 'INFO' "--- $($t.name) $ver"
+      if ($t.type -eq 'msvc') { Install-Msvc $t $p.Latest $label } else { Install-Archive $t $p.Latest $label }
       Write-Status "$label  done" 'Green' -Final
       $done++
     } catch {
@@ -474,13 +529,49 @@ function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force) 
   Write-Summary "$done $verb, $($failed.Count) failed." $color
   foreach ($n in $script:Notes) { Write-Summary $n 'Yellow' }
   if ($failed.Count -gt 0) {
-    Write-Summary '      Run the same option again to resume.'
+    if ($plan.Count -gt 0) { Write-Summary '      Run the same option again to resume.' }
     $hint = Get-LogHint
     if ($hint) { Write-Summary "      $hint" }
   }
   [void](Initialize-MsvcLayout)   # existing installs get their aliases here, without a download
   Clear-StateChecks
+  $script:NotUpdated = @($failed | ForEach-Object { $_.Tool })
   return ($failed.Count -eq 0)
+}
+
+# update / install / repair as typed by the user or chosen in the version menu. "cmake@3.31" installs
+# that version, older or newer than the installed one, and keeps the tool on it ("pin" in
+# tools.json); "cmake@latest" goes back to the newest. The pin is saved only if the install worked.
+function Invoke-UpdateRequest([string[]]$Requests, [switch]$MissingOnly, [switch]$Force, [switch]$Ask) {
+  $names = @(); $oldPins = @{}
+  try {
+    foreach ($r in $Requests) {
+      if (-not $r) { continue }
+      $name, $want = $r -split '@', 2
+      $names += $name
+      if ($null -eq $want) { continue }
+      $t = Get-Tool $name
+      if (-not $t) { throw "unknown tool '$name'. Available: $(($script:Tools | ForEach-Object { $_.name }) -join ', ')" }
+      if ($want -eq 'latest') { $want = '' }
+      elseif ($want -notmatch '^\d+(\.\d+)*$') { throw "'$want' is not a version. Use for example $name@4.1 or $name@latest" }
+      if (-not $oldPins.ContainsKey($t.name)) { $oldPins[$t.name] = [string](Get-Prop $t 'pin' '') }
+      $t | Add-Member -NotePropertyName pin -NotePropertyValue $want -Force
+    }
+    $ok = Invoke-Update $names -MissingOnly:$MissingOnly -Force:$Force -Ask:$Ask -Exact @($oldPins.Keys)
+    foreach ($n in @($oldPins.Keys)) {
+      if ($script:NotUpdated -contains $n) { continue }
+      $pin = [string](Get-Tool $n).pin
+      $old = $oldPins[$n]
+      $oldPins.Remove($n)
+      if ($pin -eq $old) { continue }
+      Save-ToolPin $n $pin
+      if ($pin) { Write-Summary "$n stays on $pin from now on. To follow the newest again: forgekitcc update $n@latest" }
+      else { Write-Summary "$n follows the newest version from now on." }
+    }
+    return $ok
+  } finally {
+    foreach ($n in $oldPins.Keys) { (Get-Tool $n).pin = $oldPins[$n] }   # not installed: forget the request
+  }
 }
 
 # ============================================================ verify

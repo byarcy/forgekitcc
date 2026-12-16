@@ -95,7 +95,7 @@ function Save-Download([string]$Url, [string]$OutFile, [long]$Size, [string]$Sha
 
     $curlArgs = @('-L', '--fail', '-sS', '-C', '-', '--connect-timeout', '20',
       '--speed-limit', '1024', '--speed-time', '60', '--retry', '3', '--retry-delay', '3', '-o', $part, $Url)
-    $code = Invoke-Tracked 'curl.exe' $curlArgs $DownloadDir { param($elapsed, $c) Show-DownloadProgress $c } $ctx
+    $code = Invoke-Tracked $CurlExe $curlArgs $DownloadDir { param($elapsed, $c) Show-DownloadProgress $c } $ctx
     if ($code -eq 0) { break }
 
     # The partial file cannot be resumed: start once from zero.
@@ -132,7 +132,7 @@ function Save-Download([string]$Url, [string]$OutFile, [long]$Size, [string]$Sha
 function Update-MsvcScript {
   if ($script:MsvcScriptFresh -and (Test-Path $MsvcScript)) { return }
   try {
-    Invoke-Capture 'curl.exe' @('-sSL', '--fail', '--retry', '2', '-o', $MsvcScript, $MsvcScriptUrl) | Out-Null
+    Invoke-Capture $CurlExe @('-sSL', '--fail', '--retry', '2', '-o', $MsvcScript, $MsvcScriptUrl) | Out-Null
     $script:MsvcScriptFresh = $true
   } catch {
     if (-not (Test-Path $MsvcScript)) { throw 'cannot download portable-msvc.py' }

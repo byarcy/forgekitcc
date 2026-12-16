@@ -2,7 +2,7 @@
 
 **A portable C/C++ toolchain for Windows.** It puts the **Visual Studio 2022 compiler (MSVC v143)**, the **Windows SDK**, **clang-cl (LLVM)**, **CMake**, **Ninja** and **Python** in one folder, plus an optional portable **VS Code**. You don't install Visual Studio, and you don't need admin rights. **Rust** (`cargo`) can use this MSVC too, from any terminal, so Visual Studio Build Tools is not needed for it either.
 
-Version **0.4.0**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
+Version **0.5.0**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
 
 ---
 
@@ -36,7 +36,7 @@ Version **0.4.0**. For step-by-step help with common tasks, see **[GUIDE.md](GUI
 
 1. Extract the `forgekitcc` folder to a short path, for example `D:\forgekitcc`. Spaces and accents are fine; characters your console can't show (for example Chinese on a Western Windows) are not, and the check tells you so.
 2. Double-click `forgekitcc.bat` to open the menu.
-3. Press **3** (Install / update), then **1** (Update all). When asked, accept the Visual Studio Build Tools license.
+3. Press **3** (Install / update), then **1** (Update all). It shows the versions it found; press **y** to download them. When asked, accept the Visual Studio Build Tools license.
 4. Press **4** (Check installation), then **2** (Full check + test build) to confirm everything works.
 5. Press **1** to open the build console and start working.
 
@@ -49,7 +49,7 @@ The first install downloads about 2–3 GB.
 Run `forgekitcc` with no command, or double-click `forgekitcc.bat`. The menu opens straight away. It doesn't touch the network and waits for you to press a key.
 
 ```
- ForgeKitCC v0.4.0
+ ForgeKitCC v0.5.0
  ----------------------------------------------------------
  python ok   ninja ok   cmake ok   llvm UPDATE   msvc ok   vscode off
 
@@ -69,7 +69,7 @@ The top line shows the state of each tool: `ok`, `UPDATE` (a newer version was f
 |---|---|
 | **1 Open build console** | Opens a new console window with every tool loaded. |
 | **2 Open VS Code** | Asks for a project folder and opens it in VS Code with every tool loaded. The first time, it offers to install VS Code. |
-| **3 Install / update** | `1` Update all · `2` Choose tools (shows the version and disk size of each tool) |
+| **3 Install / update** | `1` Update all · `2` Choose tools (shows the version and disk size of each tool) · `3` Choose a version, newest or older. All of them search the newest versions, show what they found and ask before downloading. |
 | **4 Check installation** | `1` Quick check · `2` Full check + test build. If problems are found, it offers to repair them. |
 | **5 Settings** | `1` Add to PATH · `2` Remove from PATH · `3` Open log folder · `4` Clean temp files · `5` Rust outside the console (enable or disable) |
 
@@ -85,8 +85,11 @@ Every menu option also exists as a command, which is useful for scripts.
 |---|---|
 | `forgekitcc` | Opens the menu. |
 | `forgekitcc status` | Shows the installed and available version and the disk size of each tool, plus the total. |
-| `forgekitcc update [tools]` | Installs missing tools and updates the rest. |
+| `forgekitcc versions [tools]` | Lists the versions you can install: the newest of each series. `--all` lists every one. |
+| `forgekitcc update [tools]` | Searches the newest versions, installs missing tools and updates the rest. |
 | `forgekitcc install [tools]` | Installs missing tools only. |
+| `forgekitcc install cmake@4.1` | Installs that version, older or newer than the one you have, and stays on it. |
+| `forgekitcc update cmake@latest` | Goes back to following the newest version. |
 | `forgekitcc repair [tools]` | Reinstalls tools, which fixes damaged installs. |
 | `forgekitcc verify [tools]` | Checks that every installed file is present and the right size. |
 | `forgekitcc verify --full` | Also checks the file contents and builds a test program. |
@@ -112,6 +115,7 @@ Every menu option also exists as a command, which is useful for scripts.
 | `--verbose`, `-v` | Shows more detail on screen. |
 | `--quiet`, `-q` | Shows only errors and the final summary. |
 | `--accept-license` | Accepts the Visual Studio Build Tools license without asking. |
+| `--all` | With `versions`: lists every version instead of the newest of each series. |
 | `--init` | With `code`: adds `.vscode\tasks.json` and `launch.json` if they don't exist. |
 
 ---
@@ -172,9 +176,14 @@ CC = "...\\cl.exe"   CXX = "...\\cl.exe"   AR = "...\\lib.exe"
 
 ## 6. Updates, interrupted downloads and logs
 
-**What you see.** Each tool gets one line, followed by a short summary:
+**What you see.** ForgeKitCC first searches the newest versions and shows what it found. The menu asks before it downloads; commands start straight away, so scripts don't stop. Then each tool gets one line, followed by a short summary:
 
 ```
+Versions found:
+ python  3.12.10  up to date  [newest is 3.15.3, kept on 3.12]
+ llvm    21.1.4 -> 21.1.5  (1180 MB)
+ cmake   4.1.1 -> 4.1.2  (45 MB)
+
  [1/2] llvm   21.1.5      downloading  612/1180 MB  52%
  [1/2] llvm   21.1.5      done
  [2/2] cmake  4.1.2       done
@@ -215,7 +224,7 @@ Files that change during normal use are not checked, for example pip packages in
 
 ### Pinning versions
 
-`"pin"` limits which versions can be installed:
+`"pin"` limits which versions can be installed. You don't need to edit it by hand: menu **3 → 3** and `forgekitcc install <tool>@<version>` change it for you once the version is installed.
 
 | Value | Result |
 |---|---|
@@ -224,7 +233,7 @@ Files that change during normal use are not checked, for example pip packages in
 | `"20"` | The newest LLVM 20.x. |
 | `"14.44"` | MSVC 14.44, the last **VS 2022** toolset. |
 
-The defaults pin MSVC to `14.44` and Python to `3.12`. LLVM, CMake and Ninja track their newest version.
+The defaults pin MSVC to `14.44` and Python to `3.12`. The other tools track their newest version. `update` and `status` tell you when a pin is holding back a newer version. If you change a pin by hand, the next `update` installs the version it asks for, even if it is older.
 
 > If you clear the MSVC pin, you get the newest toolset, which comes from VS 2026. Projects that require VS 2022 may not accept it.
 
@@ -308,6 +317,15 @@ Nothing else is left on the system.
 ---
 
 ## 12. Changes
+
+**0.5.0**
+
+- Installing and updating first search the newest versions and show them: installed version, new version and download size. The menu asks before it downloads.
+- Choose a version, newest or older: menu **3**, option **3**, or `forgekitcc install cmake@4.1`. The tool stays on it until you choose another one or `@latest`.
+- `forgekitcc versions` lists the versions you can install.
+- `update` and `status` tell you when a pin in `tools.json` is holding back a newer version, and `update` follows a pin to an older version. Before, that needed `repair`.
+- VS Code can be pinned too.
+- Fixed: installing from Git Bash failed, because Git's `tar` was used instead of the one in Windows.
 
 **0.4.0**
 

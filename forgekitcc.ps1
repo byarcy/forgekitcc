@@ -35,8 +35,9 @@ if ($Flags -contains '--quiet' -or $Flags -contains '-q')   { $script:Verbosity 
 if ($Flags -contains '--accept-license') { $script:AcceptLicense = $true }
 $FullCheck = $Flags -contains '--full'
 $InitVSCode = $Flags -contains '--init'
+$AllVersions = $Flags -contains '--all'
 foreach ($f in $Flags) {
-  if ($f -notin @('--verbose', '-v', '--quiet', '-q', '--accept-license', '--full', '--init')) {
+  if ($f -notin @('--verbose', '-v', '--quiet', '-q', '--accept-license', '--full', '--init', '--all')) {
     Write-Host "Unknown option '$f'. See: forgekitcc help" -ForegroundColor Yellow
     exit 1
   }
@@ -51,8 +52,11 @@ Usage: forgekitcc [command] [tools] [options]
 
   (no command)        Open the interactive menu
   status              Installed and available versions
+  versions [tools]    Versions you can install, newest first (--all: every one)
   update [tools]      Install missing tools and update the rest
   install [tools]     Install missing tools only
+  install cmake@4.1   Install that version, older or newer, and stay on it
+  update cmake@latest Go back to following the newest version
   repair [tools]      Reinstall tools (fixes damaged installs)
   verify [tools]      Check that the installed files are complete
   verify --full       Also check file contents and build a test program
@@ -88,9 +92,10 @@ try {
   switch ($Command.ToLower()) {
     'menu'    { Show-Menu }
     'status'  { Show-Status }
-    'update'  { $ok = Invoke-Update $Names }
-    'install' { $ok = Invoke-Update $Names -MissingOnly }
-    'repair'  { $ok = Invoke-Update $Names -Force }
+    'versions' { $ok = Show-Versions $Names -All:$AllVersions }
+    'update'  { $ok = Invoke-UpdateRequest $Names }
+    'install' { $ok = Invoke-UpdateRequest $Names -MissingOnly }
+    'repair'  { $ok = Invoke-UpdateRequest $Names -Force }
     'verify'  {
       $bad = @(Invoke-Verify $Names -Full:$FullCheck)
       Close-StatusLine

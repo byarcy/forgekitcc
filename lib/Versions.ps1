@@ -110,83 +110,189 @@ function Get-Installed($t) {
   return [pscustomobject]@{ Version = (Get-Ver ($out -join ' ')) }
 }
 
-function Get-Latest($t) {
-  $pin = [string](Get-Prop $t 'pin' '')
+# ============================================================ available versions
+# The lists are kept for a few minutes, so choosing a version and installing it asks only once.
+$script:VersionCache = @{}
+$VersionCacheMinutes = 10
+$GithubPageSize = 40
+$GithubMaxPages = 10
+
+# Every version offered for this PC, newest first. GitHub lists its releases in pages: $Pages is how
+# many to read (1 is enough for the newest one). The other sources always give the complete list.
+function Get-Available($t, [int]$Pages = 1) {
+  $c = $script:VersionCache[$t.name]
+  if (-not $c -or ((Get-Date) - $c.Time).TotalMinutes -ge $VersionCacheMinutes) {
+    $c = @{ Time = (Get-Date); Pages = 0; Complete = $false; List = @() }
+  }
   switch ($t.type) {
     'github' {
-      $releases = Get-Json "https://api.github.com/repos/$($t.repo)/releases?per_page=40"
-      $best = $null
-      foreach ($r in @($releases)) {
-        if ($r.prerelease -or $r.draft) { continue }
-        $v = Get-Ver $r.tag_name
-        if (-not $v -or -not (Test-Pin $v $pin)) { continue }
-        $a = @($r.assets) | Where-Object { $_.name -match $t.asset } | Select-Object -First 1
-        if (-not $a) { continue }
-        if ($best -and $v -le $best.Version) { continue }
-        $sha = ''
-        $digest = [string](Get-Prop $a 'digest' '')
-        if ($digest -like 'sha256:*') { $sha = $digest.Substring(7) }
-        $best = [pscustomobject]@{
-          Version = $v; Url = $a.browser_download_url; File = $a.name; Size = [long](Get-Prop $a 'size' 0); Sha256 = $sha
+      while (-not $c.Complete -and $c.Pages -lt [Math]::Min($Pages, $GithubMaxPages)) {
+        $page = $c.Pages + 1
+        $releases = Get-Json "https://api.github.com/repos/$($t.repo)/releases?per_page=$GithubPageSize&page=$page"
+        $releases = @($releases)   # two steps: PowerShell 5.1 returns a JSON list as one object
+        foreach ($r in $releases) {
+          if ($r.prerelease -or $r.draft) { continue }
+          $v = Get-Ver $r.tag_name
+          if (-not $v) { continue }
+          $a = @($r.assets) | Where-Object { $_.name -match $t.asset } | Select-Object -First 1
+          if (-not $a) { continue }
+          $sha = ''
+          $digest = [string](Get-Prop $a 'digest' '')
+          if ($digest -like 'sha256:*') { $sha = $digest.Substring(7) }
+          $c.List += [pscustomobject]@{
+            Version = $v; Url = $a.browser_download_url; File = $a.name; Size = [long](Get-Prop $a 'size' 0); Sha256 = $sha
+          }
         }
+        $c.Pages = $page
+        if ($releases.Count -lt $GithubPageSize) { $c.Complete = $true }
       }
-      return $best
     }
     'nuget' {
-      $pkg = ([string]$t.package).ToLower()
-      $index = Get-Json "https://api.nuget.org/v3-flatcontainer/$pkg/index.json"
-      $best = $null
-      foreach ($s in @($index.versions)) {
-        if ($s -notmatch '^\d+(\.\d+)+$') { continue }       # skip pre-releases
-        $v = Get-Ver $s
-        if (-not $v -or -not (Test-Pin $v $pin)) { continue }
-        if ($best -and $v -le $best.Version) { continue }
-        $best = [pscustomobject]@{
-          Version = $v; Url = "https://api.nuget.org/v3-flatcontainer/$pkg/$s/$pkg.$s.nupkg"
-          File = "$pkg.$s.zip"; Size = [long]0; Sha256 = ''
+      if (-not $c.Complete) {
+        $pkg = ([string]$t.package).ToLower()
+        $index = Get-Json "https://api.nuget.org/v3-flatcontainer/$pkg/index.json"
+        foreach ($s in @($index.versions)) {
+          if ($s -notmatch '^\d+(\.\d+)+$') { continue }       # skip pre-releases
+          $c.List += [pscustomobject]@{
+            Version = (Get-Ver $s); Url = "https://api.nuget.org/v3-flatcontainer/$pkg/$s/$pkg.$s.nupkg"
+            File = "$pkg.$s.zip"; Size = [long]0; Sha256 = ''
+          }
         }
+        $c.Complete = $true
       }
-      return $best
     }
     'vscode' {
-      $u = Get-Json 'https://update.code.visualstudio.com/api/update/win32-x64-archive/stable/latest'
-      $v = Get-Ver ([string]$u.productVersion)
-      if (-not $v -or -not $u.url) { return $null }
-      return [pscustomobject]@{
-        Version = $v; Url = [string]$u.url; File = "vscode-$v.zip"; Size = [long]0; Sha256 = [string](Get-Prop $u 'sha256hash' '')
+      if (-not $c.Complete) {
+        # Only version numbers; Get-Latest asks for the address of the chosen one.
+        $all = Get-Json 'https://update.code.visualstudio.com/api/releases/stable/win32-x64-archive'
+        foreach ($s in @($all)) {
+          if ($s -notmatch '^\d+(\.\d+)+$') { continue }
+          $c.List += [pscustomobject]@{ Version = (Get-Ver $s); Url = ''; File = "vscode-$s.zip"; Size = [long]0; Sha256 = '' }
+        }
+        $c.Complete = $true
       }
     }
     'msvc' {
-      Update-MsvcScript
-      $text = (Invoke-Capture (Get-ToolPython) @('-I', $MsvcScript, '--show-versions')) -join "`n"
-      $msvcList = @(); $sdkList = @()
-      if ($text -match 'MSVC versions:\s*([^\n]+)')        { $msvcList = @($Matches[1].Trim() -split '\s+') }
-      if ($text -match 'Windows SDK versions:\s*([^\n]+)') { $sdkList  = @($Matches[1].Trim() -split '\s+') }
-      if ($pin) {
-        if ($msvcList -notcontains $pin) { throw "MSVC $pin is no longer offered (available: $($msvcList -join ', '))" }
-        $m = [version]$pin
-      } else {
-        $m = $msvcList | ForEach-Object { Get-Ver $_ } | Where-Object { $_ } | Sort-Object -Descending | Select-Object -First 1
+      if (-not $c.Complete) {
+        Update-MsvcScript
+        $text = (Invoke-Capture (Get-ToolPython) @('-I', $MsvcScript, '--show-versions')) -join "`n"
+        $msvcList = @(); $sdkList = @()
+        if ($text -match 'MSVC versions:\s*([^\n]+)')        { $msvcList = @($Matches[1].Trim() -split '\s+') }
+        if ($text -match 'Windows SDK versions:\s*([^\n]+)') { $sdkList  = @($Matches[1].Trim() -split '\s+') }
+        $sdk = $sdkList | ForEach-Object { if ($_ -match '(\d{5})') { [int]$Matches[1] } } |
+          Sort-Object -Descending | Select-Object -First 1
+        foreach ($s in $msvcList) {
+          $v = Get-Ver $s
+          if ($v) { $c.List += [pscustomobject]@{ Version = $v; Sdk = $sdk } }
+        }
+        $c.Complete = $true
       }
-      $sdk = $sdkList | ForEach-Object { if ($_ -match '(\d{5})') { [int]$Matches[1] } } |
-        Sort-Object -Descending | Select-Object -First 1
-      return [pscustomobject]@{ Version = $m; Sdk = $sdk }
     }
   }
+  $c.List = @($c.List | Sort-Object -Property Version -Descending)
+  $script:VersionCache[$t.name] = $c
+  return $c.List
 }
 
+function Test-AllVersionsRead($t) {
+  $c = $script:VersionCache[$t.name]
+  return ($c.Complete -or $c.Pages -ge $GithubMaxPages)
+}
+
+# The version to install: the newest one that the pin allows. "Newest" holds the newest of all, so
+# callers can tell when the pin is keeping the tool on an older one.
+function Get-Latest($t) {
+  $pin = [string](Get-Prop $t 'pin' '')
+  $pages = 1
+  $list = @(Get-Available $t $pages)
+  $hit = $list | Where-Object { Test-Pin $_.Version $pin } | Select-Object -First 1
+  while (-not $hit -and $pin -and -not (Test-AllVersionsRead $t)) {   # an old version: read further back
+    $pages++
+    $list = @(Get-Available $t $pages)
+    $hit = $list | Where-Object { Test-Pin $_.Version $pin } | Select-Object -First 1
+  }
+  if (-not $hit) {
+    if ($t.type -eq 'msvc' -and $pin) { throw "MSVC $pin is no longer offered (available: $(($list | ForEach-Object { $_.Version }) -join ', '))" }
+    return $null
+  }
+  if ($t.type -eq 'msvc') { return [pscustomobject]@{ Version = $hit.Version; Sdk = $hit.Sdk; Newest = $list[0].Version } }
+  $res = [pscustomobject]@{ Version = $hit.Version; Url = $hit.Url; File = $hit.File; Size = $hit.Size; Sha256 = $hit.Sha256; Newest = $list[0].Version }
+  if ($t.type -eq 'vscode') {
+    $u = Get-Json "https://update.code.visualstudio.com/api/versions/$($hit.Version)/win32-x64-archive/stable"
+    if (-not (Get-Prop $u 'url')) { return $null }
+    $res.Url = [string]$u.url
+    $res.Sha256 = [string](Get-Prop $u 'sha256hash' '')
+  }
+  return $res
+}
+
+# True when a version must be installed: something newer, or a pin that the installed one doesn't
+# match (which is how an older version is chosen).
 function Test-NeedsUpdate($t, $Installed, $Latest) {
   if (-not $Latest) { return $false }
   if (-not $Installed -or -not $Installed.Version) { return $true }
-  if ($t.type -eq 'msvc') {
-    $pin = [string](Get-Prop $t 'pin' '')
-    if ($pin -and -not (Test-Pin $Installed.Version $pin)) { return $true }
-    if (-not $pin -and $Latest.Version -and $Installed.Version -lt $Latest.Version) { return $true }
-    return ($Installed.Sdk -lt $Latest.Sdk)
-  }
-  return ($Latest.Version -gt $Installed.Version)
+  if (-not (Test-Pin $Installed.Version ([string](Get-Prop $t 'pin' '')))) { return $true }
+  if ($Latest.Version -gt $Installed.Version) { return $true }
+  if ($t.type -eq 'msvc') { return ($Installed.Sdk -lt $Latest.Sdk) }
+  return $false
 }
 
+# "newest is 3.15.3, kept on 3.12", or '' when the newest version is the one offered.
+function Get-PinNote($t, $Latest) {
+  $pin = [string](Get-Prop $t 'pin' '')
+  if (-not $pin -or -not $Latest -or $Latest.Newest -le $Latest.Version) { return '' }
+  return "newest is $($Latest.Newest), kept on $pin"
+}
+
+# The versions worth showing: the newest of each series (4.3.6 stands for 4.3.x), newest first.
+# With -All, every version.
+function Get-VersionChoices($t, [int]$Max = 12, [switch]$All) {
+  $pages = 1
+  while ($true) {
+    $pick = @()
+    $seen = @{}
+    foreach ($x in @(Get-Available $t $pages)) {
+      $series = "$($x.Version.Major).$($x.Version.Minor)"
+      if ($All -or -not $seen[$series]) { $pick += $x }
+      $seen[$series] = $true
+    }
+    if ((Test-AllVersionsRead $t) -or (-not $All -and $pick.Count -ge $Max)) { break }
+    $pages++
+  }
+  if (-not $All) { $pick = @($pick | Select-Object -First $Max) }
+  return $pick
+}
+
+function Get-VersionMark($t, $Version, $Installed, $Newest) {
+  $marks = @()
+  if ($Version -eq $Newest) { $marks += 'newest' }
+  if ($Installed -and $Installed.Version -and (Test-Pin $Installed.Version "$Version")) { $marks += 'installed' }
+  if ($t.type -eq 'msvc' -and "$Version" -eq '14.44') { $marks += 'last of Visual Studio 2022' }
+  return ($marks -join ', ')
+}
+
+# forgekitcc versions [tools] [--all]
+function Show-Versions([string[]]$Wanted, [switch]$All) {
+  $tools = $script:Tools
+  if ($Wanted -and $Wanted -notcontains 'all') { $tools = Select-Tools $Wanted }
+  $ok = $true
+  foreach ($t in $tools) {
+    Write-Status "Searching versions...  $($t.name)"
+    try { $list = @(Get-VersionChoices $t -All:$All) }
+    catch { Clear-StatusLine; Write-Summary "$($t.name): $(Get-ShortError $_)" 'Red'; $ok = $false; continue }
+    $inst = Get-Installed $t
+    Clear-StatusLine
+    $pin = [string](Get-Prop $t 'pin' '')
+    $keep = 'follows the newest'
+    if ($pin) { $keep = "kept on $pin" }
+    Write-Summary "$($t.name)  (installed: $(Format-Ver $t $inst); $keep)" 'Cyan'
+    foreach ($x in $list) { Write-Summary ("  {0,-12} {1}" -f $x.Version, (Get-VersionMark $t $x.Version $inst $list[0].Version)).TrimEnd() }
+  }
+  Write-Summary ''
+  if (-not $All) { Write-Summary 'This is the newest of each series; --all shows every version.' 'DarkGray' }
+  Write-Summary 'Install one: forgekitcc install <tool>@<version>   Back to the newest: forgekitcc update <tool>@latest' 'DarkGray'
+  return $ok
+}
 function Format-Ver($t, $Info) {
   if (-not $Info) { return '-' }
   if ($t.type -eq 'msvc') {
@@ -233,7 +339,7 @@ function Get-StatusRows([switch]$Quick) {
     if ($Quick -and $t.type -eq 'msvc') { continue }   # the MSVC manifest is slow to fetch
     $inst = Get-Installed $t
     if ((Test-Optional $t) -and -not $inst) {
-      $rows += [pscustomobject]@{ Tool = $t.name; Installed = '-'; Available = '-'; Status = 'optional'; Size = '-'; Bytes = $null; Error = $null }
+      $rows += [pscustomobject]@{ Tool = $t.name; Installed = '-'; Available = '-'; Status = 'optional'; Size = '-'; Bytes = $null; Error = $null; Note = '' }
       continue
     }
     $lat = $null; $err = $null
@@ -247,7 +353,7 @@ function Get-StatusRows([switch]$Quick) {
     if (-not $Quick -and $inst) { $bytes = Get-ToolSize $t }
     $rows += [pscustomobject]@{
       Tool = $t.name; Installed = (Format-Ver $t $inst); Available = (Format-Ver $t $lat); Status = $state
-      Size = (Format-Size $bytes); Bytes = $bytes; Error = $err
+      Size = (Format-Size $bytes); Bytes = $bytes; Error = $err; Note = (Get-PinNote $t $lat)
     }
   }
   if ($reached -gt 0) { Save-State $pending }
@@ -263,6 +369,7 @@ function Show-Status {
     Out-String -Width 200 | ForEach-Object { Write-Summary $_.TrimEnd() }
   $total = ($rows | Where-Object { $null -ne $_.Bytes } | Measure-Object -Property Bytes -Sum).Sum
   if ($total) { Write-Summary "Total installed: $(Format-Size ([long]$total))" }
+  $rows | Where-Object { $_.Note } | ForEach-Object { Write-Summary "$($_.Tool): $($_.Note). See: forgekitcc versions $($_.Tool)" 'DarkGray' }
   $rows | Where-Object { $_.Error } | ForEach-Object { Write-Detail "  $($_.Tool): $($_.Error)" }
   $m = Get-MsvcLayout
   if ($m -and $m.VcVersion) {

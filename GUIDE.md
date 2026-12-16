@@ -34,7 +34,7 @@ Step-by-step instructions for common situations. Each scenario stands on its own
 
 1. Extract the `forgekitcc` folder to a short path, such as `D:\forgekitcc`. Spaces and accents are fine.
 2. Double-click `forgekitcc.bat`.
-3. Press **3** (Install / update), then **1** (Update all).
+3. Press **3** (Install / update), then **1** (Update all). It shows the versions it found; press **y** to download them.
 4. When asked, press **y** to accept the Visual Studio Build Tools license.
 5. Wait. Each tool shows one line and ends with `done`. The first install downloads 2–3 GB.
 6. Press **4** (Check installation), then **2** (Full check + test build). You should see `test build ok` for both `clang-cl` and `cl`.
@@ -166,9 +166,15 @@ Approximate download sizes: Python 15 MB, Ninja 0.3 MB, CMake 45 MB, LLVM 1.2 GB
 
 - **See what is new without changing anything:** `forgekitcc status`.
 - **Update one tool:** `forgekitcc update cmake`.
-- **Stay on a version:** edit `tools.json` and set `"pin"`. For example, `"pin": "20"` keeps LLVM on 20.x.
-- **Stay on Visual Studio 2022:** keep the MSVC pin at `"14.44"`, which is the default.
-- **Go back to an older version:** set `"pin"` to that version, for example `"4.0"` for CMake, then run `forgekitcc repair cmake`.
+- **See which versions exist:** `forgekitcc versions cmake` lists the newest of each series. Add `--all` to see every one.
+- **Install an older version:** in the menu, press **3** (Install / update), then **3** (Choose a version), and pick the tool and the version. Or run `forgekitcc install cmake@4.0.5`. The tool stays on that version when you update the others.
+- **Stay on a series:** `forgekitcc install llvm@20` installs the newest 20.x and keeps getting its updates, but not 21.
+- **Go back to the newest:** choose **Newest** in the same menu, or run `forgekitcc update cmake@latest`.
+- **Stay on Visual Studio 2022:** keep the MSVC pin at `"14.44"`, which is the default. `forgekitcc install msvc@14.44` brings it back.
+
+If the download fails, the tool and its settings stay as they were. ForgeKitCC saves your choice as `"pin"` in `tools.json`.
+
+Not every combination works: recent MSVC versions reject an LLVM that is too old (`STL1000`). After going back to an older version, run the full check.
 
 ---
 
@@ -299,7 +305,8 @@ Work through these steps in order:
 | `rust status` says paths are missing | MSVC was repaired or the folder moved on a drive without aliases. Run `forgekitcc rust enable` again. |
 | `cannot replace '...'` | A console or program is using that tool. Close it and try again. |
 | `The previous MSVC version is still in use` | The update succeeded; the old version is deleted by `forgekitcc clean` once no console uses it. |
-| `MSVC 14.44 is no longer offered` | Microsoft removed that version. Change `"pin"` in `tools.json`. |
+| `MSVC 14.44 is no longer offered` | Microsoft removed that version. Run `forgekitcc versions msvc --all` and choose another one. |
+| `version ... was not found` | That version doesn't exist or has no Windows build. See `forgekitcc versions <tool> --all`. |
 | `GitHub refused the request (rate limit)` | Wait an hour, or set the `GITHUB_TOKEN` variable. |
 | `license not accepted` | Run the update again and answer **y**. |
 | `'forgekitcc' is not recognized` | Run it from its folder, or use menu **5 → 1** and open a new console. |

@@ -79,8 +79,8 @@ function Invoke-MenuAction([scriptblock]$Action) {
   Wait-AnyKey
 }
 
-function Read-ToolNumbers {
-  Show-Header 'Choose tools'
+function Read-ToolNumbers([string]$Title = 'Choose tools', [switch]$Single) {
+  Show-Header $Title
   for ($i = 0; $i -lt $script:MenuStates.Count; $i++) {
     $s = $script:MenuStates[$i]
     $size = '-'
@@ -88,27 +88,67 @@ function Read-ToolNumbers {
     Write-Host ("  {0}  {1,-8} {2,-22} {3,8}" -f ($i + 1), $s.Name, $s.Version, $size)
   }
   Write-Host ''
-  $answer = Read-Host ' Numbers separated by spaces (Enter = back)'
+  $prompt = ' Numbers separated by spaces (Enter = back)'
+  if ($Single) { $prompt = ' Number of the tool (Enter = back)' }
+  $answer = Read-Host $prompt
   $picked = @()
   foreach ($n in ([string]$answer -split '[\s,]+' | Where-Object { $_ })) {
     $k = 0
     if ([int]::TryParse($n, [ref]$k) -and $k -ge 1 -and $k -le $script:Tools.Count) { $picked += $script:Tools[$k - 1].name }
   }
-  return @($picked | Select-Object -Unique)
+  $picked = @($picked | Select-Object -Unique)
+  if ($Single) { $picked = @($picked | Select-Object -First 1) }
+  return $picked
+}
+
+# Lists the versions of one tool and returns the choice as "cmake@4.3.6" or "cmake@latest" ('' = back).
+function Read-ToolVersion([string]$Name) {
+  $t = Get-Tool $Name
+  Show-Header "Choose a version of $Name"
+  Write-Status ' Searching versions...'
+  $list = @(Get-VersionChoices $t)
+  Clear-StatusLine
+  if ($list.Count -eq 0) { throw "no versions of $Name were found" }
+  $inst = Get-Installed $t
+  Write-Host ("  {0,2}  {1,-12} {2}" -f 1, 'Newest', "always follow the newest (now $($list[0].Version))")
+  for ($i = 0; $i -lt $list.Count; $i++) {
+    Write-Host ("  {0,2}  {1,-12} {2}" -f ($i + 2), $list[$i].Version, (Get-VersionMark $t $list[$i].Version $inst $list[0].Version))
+  }
+  Write-Host ''
+  Write-Host ' The list has the newest of each series. You can also type another version, such as 4.0.5.' -ForegroundColor DarkGray
+  Write-Host ' The tool stays on the version you choose until you change it here.' -ForegroundColor DarkGray
+  while ($true) {
+    $a = ([string](Read-Host ' Number or version (Enter = back)')).Trim()
+    if (-not $a) { return '' }
+    if ($a -match '^\d+(\.\d+)+$') { return "$Name@$a" }
+    $k = 0
+    if ([int]::TryParse($a, [ref]$k)) {
+      if ($k -eq 1) { return "$Name@latest" }
+      if ($k -ge 2 -and $k -le $list.Count + 1) { return "$Name@$($list[$k - 2].Version)" }
+    }
+    Write-Host ' That is not in the list.' -ForegroundColor Yellow
+  }
 }
 
 function Show-UpdateMenu {
   Show-Header 'Install / update'
-  Show-Options @(@('1', 'Update all'), @('2', 'Choose tools'), @('0', 'Back'))
-  switch (Read-Choice @('1', '2', '0')) {
-    '1' { Invoke-MenuAction { [void](Invoke-Update @()) }; $script:MenuStates = $null }
+  Show-Options @(@('1', 'Update all'), @('2', 'Choose tools'), @('3', 'Choose a version (newest or older)'), @('0', 'Back'))
+  switch (Read-Choice @('1', '2', '3', '0')) {
+    '1' { Invoke-MenuAction { [void](Invoke-Update @() -Ask) }; $script:MenuStates = $null }
     '2' {
       $sel = @(Read-ToolNumbers)
-      if ($sel.Count -gt 0) { Invoke-MenuAction { [void](Invoke-Update $sel) }; $script:MenuStates = $null }
+      if ($sel.Count -gt 0) { Invoke-MenuAction { [void](Invoke-Update $sel -Ask) }; $script:MenuStates = $null }
+    }
+    '3' {
+      $sel = @(Read-ToolNumbers 'Choose a version: which tool?' -Single)
+      if ($sel.Count -eq 0) { return }
+      $request = ''
+      try { $request = Read-ToolVersion $sel[0] }
+      catch { Close-StatusLine; Write-Err "ERROR: $(Get-ShortError $_)"; Wait-AnyKey; return }
+      if ($request) { Invoke-MenuAction { [void](Invoke-UpdateRequest @($request) -Ask) }; $script:MenuStates = $null }
     }
   }
 }
-
 function Show-CheckMenu {
   Show-Header 'Check installation'
   Show-Options @(@('1', 'Quick check'), @('2', 'Full check + test build'), @('0', 'Back'))

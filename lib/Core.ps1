@@ -2,7 +2,7 @@
 # Dot-sourced by forgekitcc.ps1. $Root is defined there.
 
 $AppName           = 'ForgeKitCC'
-$AppVersion        = '0.4.0'
+$AppVersion        = '0.5.0'
 $ConfigFile        = Join-Path $Root 'tools.json'
 $StateFile         = Join-Path $Root 'state.json'
 $RecentFile        = Join-Path $Root 'recent.txt'
@@ -11,6 +11,9 @@ $ManifestDir       = Join-Path $Root 'manifests'
 $LogDir            = Join-Path $Root 'logs'
 $LogKeepDays       = 30
 $CheckIntervalDays = 7
+# Windows' own programs, by full path: in Git Bash the PATH finds Git's tar first, which can't open .zip.
+$CurlExe           = Join-Path $env:SystemRoot 'System32\curl.exe'
+$TarExe            = Join-Path $env:SystemRoot 'System32\tar.exe'
 
 $script:HttpTimeout   = 20
 $script:LogFile       = $null
@@ -108,6 +111,7 @@ function Format-MB([long]$Bytes) { return [string][Math]::Round($Bytes / 1MB) }
 function Format-Size($Bytes) {
   if ($null -eq $Bytes) { return '-' }
   if ($Bytes -ge 1GB) { return ('{0:0.0} GB' -f ($Bytes / 1GB)).Replace(',', '.') }
+  if ($Bytes -gt 0 -and $Bytes -lt 1MB) { return '<1 MB' }
   return "$(Format-MB $Bytes) MB"
 }
 
@@ -255,9 +259,9 @@ function Replace-Dir([string]$Source, [string]$Dest) {
 }
 
 function Assert-SystemTools {
-  foreach ($exe in 'curl.exe', 'tar.exe') {
-    if (-not (Get-Command $exe -ErrorAction SilentlyContinue)) {
-      throw "$exe was not found. ForgeKitCC needs Windows 10 version 1803 or newer."
+  foreach ($exe in $CurlExe, $TarExe) {
+    if (-not (Test-Path -LiteralPath $exe)) {
+      throw "$(Split-Path $exe -Leaf) was not found. ForgeKitCC needs Windows 10 version 1803 or newer."
     }
   }
 }
@@ -283,6 +287,33 @@ function Import-Config {
     if ($t.type -notin @('github', 'nuget', 'msvc', 'vscode')) { throw "tool '$($t.name)' has an unknown type '$($t.type)'." }
   }
   return $list
+}
+
+# Changes "pin" of one tool in tools.json and leaves the rest of the text as it is.
+function Save-ToolPin([string]$Name, [string]$Pin) {
+  $bytes = [IO.File]::ReadAllBytes($ConfigFile)
+  $bom = ($bytes.Count -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+  $text = [IO.File]::ReadAllText($ConfigFile)
+  $str = '"(?:\\.|[^"\\])*"'                      # a JSON string, so braces inside one don't count
+  $part = '(?:[^{}"]|' + $str + ')*'
+  $nameRx = '"name"\s*:\s*"' + [regex]::Escape($Name) + '"'
+  $m = [regex]::Match($text, '\{' + $part + '?' + $nameRx + $part + '\}')
+  $new = $null
+  if ($m.Success) {
+    $pinRx = New-Object regex ('("pin"\s*:\s*)' + $str)
+    if ($pinRx.IsMatch($m.Value)) { $entry = $pinRx.Replace($m.Value, ('${1}"' + $Pin + '"'), 1) }
+    else { $entry = (New-Object regex $nameRx).Replace($m.Value, ('$0, "pin": "' + $Pin + '"'), 1) }
+    $new = $text.Substring(0, $m.Index) + $entry + $text.Substring($m.Index + $m.Length)
+    # Written only when the result still reads correctly.
+    $t = $null
+    try { $t = @(($new | ConvertFrom-Json).tools) | Where-Object { $_.name -eq $Name } | Select-Object -First 1 } catch { }
+    if (-not $t -or [string](Get-Prop $t 'pin' '') -ne $Pin) { $new = $null }
+  }
+  if ($null -eq $new) { throw "cannot change the pin of $Name in tools.json. Edit it by hand: `"pin`": `"$Pin`"" }
+  if ($new -ne $text) {
+    [IO.File]::WriteAllText($ConfigFile, $new, (New-Object Text.UTF8Encoding $bom))
+    Write-Log 'INFO' "tools.json: pin of $Name set to '$Pin'."
+  }
 }
 
 function Get-Tool([string]$Name) { return ($script:Tools | Where-Object { $_.name -eq $Name } | Select-Object -First 1) }
