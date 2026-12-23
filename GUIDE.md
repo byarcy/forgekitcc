@@ -321,6 +321,8 @@ Work through these steps in order:
 2. In the new location, run `forgekitcc path fix` (or accept the offer that `status` makes). It rewrites the ForgeKitCC entries in your user PATH; nothing else in the PATH changes.
 3. That's all: the `current` aliases inside `msvc\` are retargeted and the Cargo block from `rust enable` is rewritten automatically the first time any `forgekitcc` command runs from the new place.
 
+**Use a second kit**, for example for a project that needs another CMake or MSVC version: extract the release zip into another folder and install what you need there. It doesn't change the first kit, your PATH or your Cargo configuration. `cargo` keeps using the kit where you last ran `forgekitcc rust enable`; to use the second one for a single command, prefix it with that kit's `forgekitcc run`.
+
 **Upgrade ForgeKitCC itself:**
 1. Extract the new version over the old folder, replacing `forgekitcc.bat`, `forgekitcc.ps1`, `env.bat` and the `lib\` folder.
 2. Keep your `tools.json` if you changed it. Compare it with the new one for added tools.

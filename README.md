@@ -2,7 +2,7 @@
 
 **A portable C/C++ toolchain for Windows.** It puts the **Visual Studio 2022 compiler (MSVC v143)**, the **Windows SDK**, **clang-cl (LLVM)**, **CMake**, **Ninja** and **Python** in one folder, plus an optional portable **VS Code**. You don't install Visual Studio, and you don't need admin rights. **Rust** (`cargo`) can use this MSVC too, from any terminal, so Visual Studio Build Tools is not needed for it either.
 
-Version **0.5.1**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
+Version **0.5.2**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
 
 ---
 
@@ -49,7 +49,7 @@ The first install downloads about 2–3 GB.
 Run `forgekitcc` with no command, or double-click `forgekitcc.bat`. The menu opens straight away. It doesn't touch the network and waits for you to press a key.
 
 ```
- ForgeKitCC v0.5.1
+ ForgeKitCC v0.5.2
  ----------------------------------------------------------
  python ok   ninja ok   cmake ok   llvm UPDATE   msvc ok   vscode off
 
@@ -317,6 +317,11 @@ Nothing else is left on the system.
 ---
 
 ## 12. Changes
+
+**0.5.2**
+
+- Fixed: a second kit in another folder could take over `rust enable` from the first one when it installed MSVC, or when it was a copy. Now a kit only updates the Cargo configuration it wrote itself, also after a real move, and `rust status` tells you when another kit is the active one.
+- Fixed: a second kit offered to change the first kit's PATH entries.
 
 **0.5.1**
 

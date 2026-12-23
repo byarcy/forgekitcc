@@ -114,6 +114,17 @@ function Write-RustConfig($Cfg, [string[]]$Lines) {
   Write-Log 'INFO' "Cargo configuration written: $($Cfg.Path)"
 }
 
+# Folder of the kit that wrote the block ('' when it can't be told).
+function Get-RustBlockOwner([string[]]$Block) {
+  foreach ($l in $Block) { if ($l -match '^#.*, ForgeKitCC in (.+)$') { return $Matches[1].Trim().TrimEnd('\') } }
+  return ''
+}
+
+# True when a ForgeKitCC still lives in that folder. It tells a second kit from one that was moved.
+function Test-KitFolder([string]$Path) {
+  return ([bool]$Path -and (Test-Path -LiteralPath (Join-Path $Path 'forgekitcc.ps1') -PathType Leaf))
+}
+
 function Test-RustEnabled {
   $cfg = Read-RustConfig
   if (-not $cfg.Exists) { return $false }
@@ -169,12 +180,19 @@ function Invoke-RustDisable {
 
 # Rewrites the block when it no longer matches the installed MSVC (kit moved, MSVC updated on a
 # drive without aliases). Does nothing when "rust enable" was never run. Never throws.
-function Sync-RustConfig([switch]$Quiet) {
+# The block of another kit is left alone: only "rust enable" takes it over. $MovedFrom is this kit's
+# previous folder; if a kit is still there, this one is a copy and not a move.
+function Sync-RustConfig([switch]$Quiet, [string]$MovedFrom = '') {
   try {
     $cfg = Read-RustConfig
     if (-not $cfg.Exists) { return }
     $parts = Split-RustConfig $cfg.Lines
     if (-not $parts.Found) { return }
+    $owner = Get-RustBlockOwner $parts.Block
+    if ($owner -ine $Root -and -not ($MovedFrom -and $owner -ieq $MovedFrom -and -not (Test-KitFolder $owner))) {
+      Write-Log 'INFO' "The Cargo configuration belongs to the kit in '$owner'; not changed."
+      return
+    }
     $block = Get-RustBlockLines
     if (-not $block) { return }
     if ((@($parts.Block) -join "`n") -eq ($block -join "`n")) { return }
@@ -238,7 +256,10 @@ function Invoke-RustStatus {
     }
     $desired = Get-RustBlockLines
     $stale = ($desired -and (($block -join "`n") -ne ($desired -join "`n")))
-    if ($missing.Count -eq 0 -and -not $stale) {
+    $owner = Get-RustBlockOwner $block
+    if ($missing.Count -eq 0 -and $owner -and $owner -ine $Root) {
+      Write-Summary "Rust outside the console: ENABLED by another kit: $owner. cargo uses that one. To use this one: forgekitcc rust enable" 'Yellow'
+    } elseif ($missing.Count -eq 0 -and -not $stale) {
       Write-Summary 'Rust outside the console: ENABLED, all paths exist.' 'Green'
     } elseif ($missing.Count -gt 0) {
       Write-Summary "Rust outside the console: ENABLED, but $($missing.Count) path(s) in the block no longer exist. Run: forgekitcc rust enable" 'Red'
@@ -263,8 +284,8 @@ function Get-UserPathIssues {
   $m = Get-MsvcLayout
   $key = Get-Item 'HKCU:\Environment'
   $current = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-  $oldRoot = [string][Environment]::GetEnvironmentVariable('FORGEKITCC_ROOT', 'User')
-  if ($oldRoot -ieq $Root) { $oldRoot = '' }
+  $oldRoot = ([string]$key.GetValue('FORGEKITCC_ROOT', '')).TrimEnd('\')
+  if ($oldRoot -ieq $Root -or (Test-KitFolder $oldRoot)) { $oldRoot = '' }   # still there: another kit, not a move
   $versioned = '\\msvc\\(VC\\Tools\\MSVC|Windows Kits\\10\\(bin|Include|Lib))\\(\d+(\.\d+)+)(\\|$)'
   $expected = @(Get-OurDirs)   # what "path add" writes; a missing one of these is not an issue
   foreach ($e in ($current -split ';')) {
