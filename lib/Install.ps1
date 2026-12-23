@@ -292,12 +292,36 @@ function Write-MsvcVersionFiles([string]$Root, [string]$Vc, [string]$Sdk, [strin
   [IO.File]::WriteAllText($json, $text, [Text.Encoding]::ASCII)
 }
 
-# Completes an existing MSVC install (aliases and version files) without downloading anything.
+# link.exe starts mt.exe and rc.exe to embed a manifest (/MANIFEST:EMBED with /MANIFESTINPUT). They
+# belong to the Windows SDK, whose folder is on the PATH only inside the build console, but link.exe
+# looks in its own folder first. A copy there makes "rust enable" work from any terminal.
+$MsvcLinkHelpers = @('mt.exe', 'mt.exe.config', 'midlrtmd.dll', 'rc.exe', 'rcdll.dll')
+
+# The helpers that are missing next to link.exe, as Source/Target pairs.
+function Get-MissingLinkHelpers($m) {
+  $missing = @()
+  if (-not $m -or -not $m.VcVersion -or -not $m.SdkVersion) { return $missing }
+  foreach ($f in $MsvcLinkHelpers) {
+    $src = Join-Path $m.SdkDir "bin\$($m.SdkVersion)\x64\$f"
+    $dst = Join-Path $m.VcDir "bin\Hostx64\x64\$f"
+    if (-not (Test-Path -LiteralPath $src)) { continue }
+    if ((Test-Path -LiteralPath $dst) -and (Get-Item -LiteralPath $dst).Length -eq (Get-Item -LiteralPath $src).Length) { continue }
+    $missing += [pscustomobject]@{ Source = $src; Target = $dst }
+  }
+  return $missing
+}
+
+function Copy-LinkHelpers($m) {
+  foreach ($h in @(Get-MissingLinkHelpers $m)) { Copy-Item -LiteralPath $h.Source -Destination $h.Target -Force }
+}
+
+# Completes an existing MSVC install (aliases, version files and link.exe's helpers) without downloading anything.
 # Safe to call often: it changes nothing when everything is in place. Never throws.
 function Initialize-MsvcLayout {
   try {
     $m = Get-MsvcLayout
     if (-not $m -or -not $m.VcVersion) { return $m }
+    Copy-LinkHelpers $m
     if ($m.Links -and (Test-Path -LiteralPath (Join-Path $m.Root 'version.json'))) { return $m }
     Write-MsvcVersionFiles $m.Root $m.VcVersion $m.SdkVersion
     if (-not (Set-MsvcLinks $m.Root $m.VcVersion $m.SdkVersion)) { Write-Log 'WARN' 'MSVC aliases unavailable; using versioned paths.' }
@@ -389,6 +413,7 @@ function Install-Msvc($t, $Latest, [string]$Label) {
       $script:Notes += "The previous MSVC version is still in use and was kept. Close the consoles that use it and run: forgekitcc clean"
     }
   }
+  Copy-LinkHelpers (Get-MsvcLayout)
   Write-Manifest $t $newVc[0].Name $Label
   Sync-RustConfig -Quiet   # only changes anything on drives without aliases (versioned paths)
 }

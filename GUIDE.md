@@ -300,6 +300,7 @@ Work through these steps in order:
 | `STL1000: Unexpected compiler version` | LLVM is too old for this MSVC. Run `forgekitcc update llvm`. |
 | CMake can't find `cl` or `clang-cl` | You aren't in the build console. Open it with menu **1**, or prefix the command with `forgekitcc run`. |
 | `cannot open file 'kernel32.lib'` (cargo) | cargo found a `link.exe` but no `LIB`. Run `forgekitcc rust enable`, or build from the build console. |
+| `LNK1158: cannot run 'mt.exe'` or `'rc.exe'` (cargo) | An install from before 0.5.1. Run `forgekitcc verify` once. |
 | `linker 'link.exe' not found` (cargo) | Same cause. Run `forgekitcc rust enable`. |
 | `'stdio.h' file not found` | The compiler has no `INCLUDE`. Start the program from the build console or through `forgekitcc run`. |
 | `rust status` says paths are missing | MSVC was repaired or the folder moved on a drive without aliases. Run `forgekitcc rust enable` again. |

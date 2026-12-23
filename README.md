@@ -2,7 +2,7 @@
 
 **A portable C/C++ toolchain for Windows.** It puts the **Visual Studio 2022 compiler (MSVC v143)**, the **Windows SDK**, **clang-cl (LLVM)**, **CMake**, **Ninja** and **Python** in one folder, plus an optional portable **VS Code**. You don't install Visual Studio, and you don't need admin rights. **Rust** (`cargo`) can use this MSVC too, from any terminal, so Visual Studio Build Tools is not needed for it either.
 
-Version **0.5.0**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
+Version **0.5.1**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
 
 ---
 
@@ -49,7 +49,7 @@ The first install downloads about 2–3 GB.
 Run `forgekitcc` with no command, or double-click `forgekitcc.bat`. The menu opens straight away. It doesn't touch the network and waits for you to press a key.
 
 ```
- ForgeKitCC v0.5.0
+ ForgeKitCC v0.5.1
  ----------------------------------------------------------
  python ok   ninja ok   cmake ok   llvm UPDATE   msvc ok   vscode off
 
@@ -317,6 +317,11 @@ Nothing else is left on the system.
 ---
 
 ## 12. Changes
+
+**0.5.1**
+
+- Fixed: with `rust enable`, programs that embed a manifest failed to link outside the build console (`LNK1158: cannot run 'mt.exe'` or `'rc.exe'`). Those two tools are now also placed next to `link.exe`. Existing installs get them on the first `verify`, `update` or console, without downloading.
+- `verify --full` now embeds a manifest in its Rust test program, so it covers this case.
 
 **0.5.0**
 

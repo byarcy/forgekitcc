@@ -341,6 +341,11 @@ function Write-RustTestProject([string]$Dir) {
   Set-Content -Path (Join-Path $Dir 'fkcc_test\src\main.rs') -Encoding ASCII -Value @(
     'extern "C" { fn fkcc_add(a: i32, b: i32) -> i32; }',
     'fn main() { let r = unsafe { fkcc_add(2, 3) }; println!("add(2,3)={}", r); }')
+  # Embedded by the linker, which runs mt.exe and rc.exe for it.
+  Set-Content -Path (Join-Path $Dir 'fkcc_test\app.manifest') -Encoding ASCII -Value @(
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+    '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">',
+    '<assemblyIdentity type="win32" name="fkcc_test" version="1.0.0.0"/></assembly>')
   # Compiles add.c with cl and lib taken from CC/AR (as cc-rs does) or from PATH, and records which ones it used.
   Set-Content -Path (Join-Path $Dir 'fkcc_test\build.rs') -Encoding ASCII -Value @(
     'use std::{env, path::{Path, PathBuf}, process::Command};',
@@ -363,6 +368,9 @@ function Write-RustTestProject([string]$Dir) {
     '    if let Ok(p) = env::var("FKCC_TOOLS_OUT") { std::fs::write(p, format!("CC={}\nAR={}\n", cc, ar)).unwrap(); }',
     '    println!("cargo:rustc-link-search=native={}", out.display());',
     '    println!("cargo:rustc-link-lib=static=add");',
+    '    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("app.manifest");',
+    '    println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");',
+    '    println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}", manifest.display());',
     '    println!("cargo:rerun-if-changed=csrc/add.c");',
     '}')
 }
