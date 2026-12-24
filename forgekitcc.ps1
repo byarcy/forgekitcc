@@ -22,7 +22,7 @@ try {
 } catch {}
 
 $Root = $PSScriptRoot.TrimEnd('\', '/')
-foreach ($module in 'Core', 'Net', 'Versions', 'Install', 'Env', 'Rust', 'Menu') {
+foreach ($module in 'Core', 'Net', 'Versions', 'Install', 'Env', 'Rust', 'Python', 'Menu') {
   . (Join-Path (Join-Path $Root 'lib') "$module.ps1")
 }
 

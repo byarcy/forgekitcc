@@ -182,8 +182,18 @@ Not every combination works: recent MSVC versions reject an LLVM that is too old
 
 The bundled Python works inside the build console, or in every console after **Add to PATH**.
 
-- **Install a package:** `python -m pip install <package>`.
+- **Install a package:** `pip install <package>`, `py -m pip install <package>` or `python -m pip install <package>`. All three use the same Python.
+- **One environment per project:** run `py -m venv .venv` in the project and then `.venv\Scripts\activate`. Its packages stay in the project, and `py` and `pip` use that environment while it is active.
 - **Packages with C/C++ code** (they compile when installed): run pip from the build console. It uses the portable MSVC automatically.
+- **Without opening ForgeKitCC:** after `forgekitcc path add`, any new terminal can use the tools below. Terminals and editors that were already open must be closed and opened again.
+
+  | Works in any new terminal | Needs the build console or `forgekitcc run` |
+  |---|---|
+  | `py`, `python`, `pip` | `cl`, `link`, `lib`, `rc` |
+  | `cmake`, `ninja`, `clang` (the commands start) | Compiling C/C++ with them, because it needs the MSVC and Windows SDK paths |
+  | `cargo`, after `forgekitcc rust enable` | |
+
+  If `pip` says that Visual C++ is missing, the package has to be compiled: use `forgekitcc run py -m pip install <package>`.
 - **Updating Python** keeps your packages, because they are reinstalled into the new version.
 - **IDEs and editors** don't detect this Python on their own. Give them the path `D:\forgekitcc\python\python.exe`. In VS Code, run *Python: Select Interpreter*, then choose *Enter interpreter path*.
 - **Not included:** tkinter and IDLE. If you need them, install the regular Python from python.org.
@@ -310,6 +320,7 @@ Work through these steps in order:
 | `version ... was not found` | That version doesn't exist or has no Windows build. See `forgekitcc versions <tool> --all`. |
 | `GitHub refused the request (rate limit)` | Wait an hour, or set the `GITHUB_TOKEN` variable. |
 | `license not accepted` | Run the update again and answer **y**. |
+| `'py' is not recognized` or `'pip' is not recognized` | Run `forgekitcc path add` and open a new console. |
 | `'forgekitcc' is not recognized` | Run it from its folder, or use menu **5 → 1** and open a new console. |
 
 ---

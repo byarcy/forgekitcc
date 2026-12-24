@@ -43,7 +43,7 @@ function Sync-KitLocation {
     if ($old) { Write-Log 'INFO' "ForgeKitCC was moved from $old to $Root." }
     Write-State @{ root = $Root }
     [void](Initialize-MsvcLayout)
-    if ($old) { Sync-RustConfig -MovedFrom $old }
+    if ($old) { Sync-RustConfig -MovedFrom $old; Initialize-PythonCommands -Force }
   } catch { Write-Log 'WARN' "Sync-KitLocation: $($_.Exception.Message)" }
 }
 
@@ -52,6 +52,7 @@ function Sync-KitLocation {
 # (setup_x64.bat itself is not called: it would put the versioned paths back.)
 function Get-BuildEnvLines {
   Sync-KitLocation
+  Initialize-PythonCommands
   $m = Initialize-MsvcLayout
   if (-not $m -or -not $m.VcVersion -or -not (Test-Path $m.Setup)) { return @() }   # nothing when MSVC is missing
   $e = Get-MsvcEnv $m
@@ -142,6 +143,7 @@ function Invoke-SetPath([switch]$Remove) {
     Set-UserPath -Remove
     Write-Summary 'Removed from your user PATH. Open a new console.' 'Green'
   } else {
+    Initialize-PythonCommands
     Set-UserPath
     Write-Summary 'Added to your user PATH. Open a new console to use it.' 'Green'
     Write-Info 'MSVC itself (cl, INCLUDE, LIB) loads only in the build console.'

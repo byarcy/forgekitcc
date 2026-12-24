@@ -177,6 +177,7 @@ function Install-Archive($t, $Latest, [string]$Label) {
       try { Invoke-Capture $py @('-m', 'pip', 'install', '--disable-pip-version-check', '-r', $requirements) | Out-Null }
       catch { Write-Log 'WARN' 'Some pip packages could not be reinstalled.'; $script:Notes += "Some pip packages could not be reinstalled. $(Get-LogHint)" }
     }
+    Initialize-PythonCommands
   }
 }
 
@@ -559,6 +560,7 @@ function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force, 
     if ($hint) { Write-Summary "      $hint" }
   }
   [void](Initialize-MsvcLayout)   # existing installs get their aliases here, without a download
+  Initialize-PythonCommands
   Clear-StateChecks
   $script:NotUpdated = @($failed | ForEach-Object { $_.Tool })
   return ($failed.Count -eq 0)
@@ -605,6 +607,7 @@ function Invoke-Verify([string[]]$Wanted, [switch]$Full) {
   $bad = @()
   $noManifest = @()
   [void](Initialize-MsvcLayout)   # existing installs get their aliases here, without a download
+  Initialize-PythonCommands
   if (-not (Test-RootPathEncoding)) { $bad += 'path' }
   foreach ($t in (Select-Tools $Wanted)) {
     $label = " {0,-7}" -f $t.name
