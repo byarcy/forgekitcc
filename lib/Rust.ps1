@@ -522,6 +522,7 @@ function Show-PathAndVsWarnings {
       if ($a -eq 'y') { Invoke-PathFix }
     }
   }
+  Show-DotnetWarning
   foreach ($vs in (Get-VisualStudioInstalls)) {
     Write-Warn "Visual Studio is installed: $($vs.Name) $($vs.Version) at $($vs.Path)."
     Write-Warn '  Tools that search with vswhere (rustup-init, node-gyp) use it. The build console, "forgekitcc run" and "rust enable" use the ForgeKitCC MSVC.'

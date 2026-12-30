@@ -65,6 +65,16 @@
       "keep": ["data"],
       "extensions": ["ms-vscode.cpptools"],
       "verifyExclude": ["data\\*"]
+    },
+    {
+      "name": "dotnet",
+      "type": "dotnet",
+      "optional": true,
+      "pin": "10.0",
+      "dir": "dotnet",
+      "exe": "dotnet.exe",
+      "versionArgs": ["--list-sdks"],
+      "bin": [""]
     }
   ]
 }

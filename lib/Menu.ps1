@@ -112,7 +112,7 @@ function Read-ToolVersion([string]$Name) {
   $inst = Get-Installed $t
   Write-Host ("  {0,2}  {1,-12} {2}" -f 1, 'Newest', "always follow the newest (now $($list[0].Version))")
   for ($i = 0; $i -lt $list.Count; $i++) {
-    Write-Host ("  {0,2}  {1,-12} {2}" -f ($i + 2), $list[$i].Version, (Get-VersionMark $t $list[$i].Version $inst $list[0].Version))
+    Write-Host ("  {0,2}  {1,-12} {2}" -f ($i + 2), $list[$i].Version, (Get-VersionMark $t $list[$i] $inst $list[0].Version))
   }
   Write-Host ''
   Write-Host ' The list has the newest of each series. You can also type another version, such as 4.0.5.' -ForegroundColor DarkGray
@@ -120,7 +120,7 @@ function Read-ToolVersion([string]$Name) {
   while ($true) {
     $a = ([string](Read-Host ' Number or version (Enter = back)')).Trim()
     if (-not $a) { return '' }
-    if ($a -match '^\d+(\.\d+)+$') { return "$Name@$a" }
+    if ($a -match '\.' -and (Test-VersionRequest $t $a)) { return "$Name@$a" }
     $k = 0
     if ([int]::TryParse($a, [ref]$k)) {
       if ($k -eq 1) { return "$Name@latest" }

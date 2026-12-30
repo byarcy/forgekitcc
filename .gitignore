@@ -5,6 +5,7 @@
 /llvm/
 /msvc/
 /vscode/
+/dotnet/
 *.old/
 
 # Runtime files

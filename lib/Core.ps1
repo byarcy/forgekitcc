@@ -2,7 +2,7 @@
 # Dot-sourced by forgekitcc.ps1. $Root is defined there.
 
 $AppName           = 'ForgeKitCC'
-$AppVersion        = '0.5.3'
+$AppVersion        = '0.6.0'
 $ConfigFile        = Join-Path $Root 'tools.json'
 $StateFile         = Join-Path $Root 'state.json'
 $RecentFile        = Join-Path $Root 'recent.txt'
@@ -284,7 +284,7 @@ function Import-Config {
     foreach ($k in 'name', 'type', 'dir') {
       if (-not (Get-Prop $t $k)) { throw "a tool in tools.json is missing '$k'." }
     }
-    if ($t.type -notin @('github', 'nuget', 'msvc', 'vscode')) { throw "tool '$($t.name)' has an unknown type '$($t.type)'." }
+    if ($t.type -notin @('github', 'nuget', 'msvc', 'vscode', 'dotnet')) { throw "tool '$($t.name)' has an unknown type '$($t.type)'." }
   }
   return $list
 }
@@ -319,7 +319,7 @@ function Save-ToolPin([string]$Name, [string]$Pin) {
 function Get-Tool([string]$Name) { return ($script:Tools | Where-Object { $_.name -eq $Name } | Select-Object -First 1) }
 function Get-ToolDir($t) { return (Join-Path $Root $t.dir) }
 
-# Optional tools (like VS Code) are left out of "all" until they are installed by name.
+# Optional tools (VS Code, .NET SDK) are left out of "all" until they are installed by name.
 function Test-Optional($t) { return [bool](Get-Prop $t 'optional' $false) }
 function Test-ToolPresent($t) {
   $exe = [string](Get-Prop $t 'exe' '')

@@ -2,7 +2,7 @@
 <#
   ForgeKitCC - portable C/C++ toolchain manager for Windows.
   MSVC (VS 2022 toolset) + Windows SDK + clang-cl (LLVM) + CMake + Ninja + Python,
-  in one folder, without installing Visual Studio and without admin rights.
+  and optionally VS Code and the .NET SDK, in one folder, without installing Visual Studio and without admin rights.
 
   Run it through forgekitcc.bat. Without a command it opens the interactive menu.
 #>
@@ -62,6 +62,7 @@ Usage: forgekitcc [command] [tools] [options]
   verify --full       Also check file contents and build a test program
   env                 Load the build environment into this console
   run <cmd> [args]    Run one command with the build environment, e.g. run cargo build
+                      or run dotnet build (needs: install dotnet)
   code [folder]       Open VS Code with the build environment (needs: install vscode)
   code --init         Also add build (Ctrl+Shift+B) and debug (F5) settings
   rust enable         Let cargo use this MSVC from any terminal (writes your Cargo config)
@@ -73,7 +74,7 @@ Usage: forgekitcc [command] [tools] [options]
   version             Show the ForgeKitCC version
   help                Show this help
 
-Tools:   $names (default: all; vscode is optional)
+Tools:   $names (default: all; vscode and dotnet are optional)
 Options: --verbose (-v)     more detail on screen
          --quiet (-q)       only errors and the final summary
          --accept-license   accept the Visual Studio Build Tools license

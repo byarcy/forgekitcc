@@ -22,9 +22,10 @@ Step-by-step instructions for common situations. Each scenario stands on its own
 9. [Python and pip packages](#9-python-and-pip-packages)
 10. [Rust without Visual Studio, and other tools that need MSVC](#10-rust-without-visual-studio-and-other-tools-that-need-msvc)
 11. [Work in VS Code](#11-work-in-vs-code)
-12. [Use it from scripts](#12-use-it-from-scripts)
-13. [Something stopped working](#13-something-stopped-working)
-14. [Move or upgrade ForgeKitCC](#14-move-or-upgrade-forgekitcc)
+12. [Build a C# project](#12-build-a-c-project)
+13. [Use it from scripts](#13-use-it-from-scripts)
+14. [Something stopped working](#14-something-stopped-working)
+15. [Move or upgrade ForgeKitCC](#15-move-or-upgrade-forgekitcc)
 
 ---
 
@@ -158,7 +159,7 @@ The menu and the build console never wait for the network. The weekly update che
 - **See what it is doing.** From a console, run `forgekitcc update --verbose`.
 - **See what went wrong.** The error line names the log file. Open the folder with menu **5 → 3**.
 
-Approximate download sizes: Python 15 MB, Ninja 0.3 MB, CMake 45 MB, LLVM 1.2 GB, MSVC and the Windows SDK about 1 GB.
+Approximate download sizes: Python 15 MB, Ninja 0.3 MB, CMake 45 MB, LLVM 1.2 GB, MSVC and the Windows SDK about 1 GB, .NET SDK (optional) 290 MB.
 
 ---
 
@@ -275,7 +276,50 @@ These settings build **one file** into a program with the same name, which fits 
 
 ---
 
-## 12. Use it from scripts
+## 12. Build a C# project
+
+The .NET SDK is optional. Install it once (290 MB download, 775 MB on disk):
+
+```
+forgekitcc install dotnet
+```
+
+**Build and run.** In the project folder:
+
+```
+forgekitcc run dotnet build
+forgekitcc run dotnet run
+```
+
+To start a new project: `forgekitcc run dotnet new console -o hello`. In the build console, type the same commands without `forgekitcc run`.
+
+**.NET Framework 4.8 and WPF.** The SDK builds these projects too, if they are SDK-style (the `.csproj` starts with `<Project Sdk="Microsoft.NET.Sdk">`). They need the reference assemblies of .NET Framework, which come from the NuGet package `Microsoft.NETFramework.ReferenceAssemblies`; ForgeKitCC doesn't include it. The SDK adds the package to SDK-style projects by itself, and the first build downloads it. Writing it in the project, as here, does the same and lets you choose its version:
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
+```
+
+If the build says `MSB3644: The reference assemblies for .NETFramework,Version=v4.8 were not found`, the project has turned that off (`AutomaticallyUseReferenceAssemblyPackages`) or is not SDK-style: add the `PackageReference` yourself. To run a net48 program, the PC needs .NET Framework 4.8, which Windows 11 and recent Windows 10 versions include.
+
+**Good to know**
+
+- **Write `forgekitcc run dotnet`, not just `dotnet`,** in a normal terminal. If the PC has a `C:\Program Files\dotnet` folder, Windows finds that one first, and it may have no SDK. `forgekitcc status` warns you.
+- **Another SDK version:** `forgekitcc versions dotnet` lists them, and `forgekitcc install dotnet@9.0` changes the kit's one. If a project has a `global.json` that asks for an SDK you don't have, `dotnet` says which one it needs. To keep both versions, use a second kit (scenario 15).
+- **NuGet packages** go to `%USERPROFILE%\.nuget\packages`, as usual. Set `NUGET_PACKAGES` to use another folder.
+- **Workloads** (`forgekitcc run dotnet workload install ...`) are stored inside `dotnet\`. Install them again after updating or repairing the SDK.
+
+---
+
+## 13. Use it from scripts
 
 Every command returns exit code `0` on success and `1` on failure. `forgekitcc run` returns the exit code of the command it ran.
 
@@ -295,7 +339,7 @@ Or load the environment once with `call D:\forgekitcc\forgekitcc.bat env` and ca
 
 ---
 
-## 13. Something stopped working
+## 14. Something stopped working
 
 Work through these steps in order:
 
@@ -321,11 +365,14 @@ Work through these steps in order:
 | `GitHub refused the request (rate limit)` | Wait an hour, or set the `GITHUB_TOKEN` variable. |
 | `license not accepted` | Run the update again and answer **y**. |
 | `'py' is not recognized` or `'pip' is not recognized` | Run `forgekitcc path add` and open a new console. |
+| `No .NET SDKs were found` | A plain `dotnet` found another copy. Use `forgekitcc run dotnet ...` (scenario 12). |
+| `A compatible .NET SDK was not found` | The project's `global.json` asks for another version. Install it with `forgekitcc install dotnet@<version>`. |
+| `MSB3644` (.NET Framework reference assemblies) | Add the NuGet package `Microsoft.NETFramework.ReferenceAssemblies` to the project (scenario 12). |
 | `'forgekitcc' is not recognized` | Run it from its folder, or use menu **5 → 1** and open a new console. |
 
 ---
 
-## 14. Move or upgrade ForgeKitCC
+## 15. Move or upgrade ForgeKitCC
 
 **Move the folder:**
 1. Move the folder.

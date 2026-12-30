@@ -1,8 +1,8 @@
 # ForgeKitCC
 
-**A portable C/C++ toolchain for Windows.** It puts the **Visual Studio 2022 compiler (MSVC v143)**, the **Windows SDK**, **clang-cl (LLVM)**, **CMake**, **Ninja** and **Python** in one folder, plus an optional portable **VS Code**. You don't install Visual Studio, and you don't need admin rights. **Rust** (`cargo`) can use this MSVC too, from any terminal, so Visual Studio Build Tools is not needed for it either.
+**A portable C/C++ toolchain for Windows.** It puts the **Visual Studio 2022 compiler (MSVC v143)**, the **Windows SDK**, **clang-cl (LLVM)**, **CMake**, **Ninja** and **Python** in one folder, plus two optional tools: a portable **VS Code** and the **.NET SDK**, to build C# projects. You don't install Visual Studio, and you don't need admin rights. **Rust** (`cargo`) can use this MSVC too, from any terminal, so Visual Studio Build Tools is not needed for it either.
 
-Version **0.5.3**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
+Version **0.6.0**. For step-by-step help with common tasks, see **[GUIDE.md](GUIDE.md)**.
 
 ---
 
@@ -26,7 +26,7 @@ Version **0.5.3**. For step-by-step help with common tasks, see **[GUIDE.md](GUI
 ## 1. Requirements
 
 - Windows 10 version 1803 or newer, or Windows 11, 64-bit. These versions include `curl.exe` and `tar.exe`.
-- About 4 GB of free space.
+- About 4 GB of free space, plus 0.8 GB if you add the .NET SDK.
 - An internet connection to install and update. Everything else works offline.
 - No admin rights.
 
@@ -49,9 +49,9 @@ The first install downloads about 2–3 GB.
 Run `forgekitcc` with no command, or double-click `forgekitcc.bat`. The menu opens straight away. It doesn't touch the network and waits for you to press a key.
 
 ```
- ForgeKitCC v0.5.3
+ ForgeKitCC v0.6.0
  ----------------------------------------------------------
- python ok   ninja ok   cmake ok   llvm UPDATE   msvc ok   vscode off
+ python ok   ninja ok   cmake ok   llvm UPDATE   msvc ok   vscode off   dotnet off
 
   1  Open build console
   2  Open VS Code
@@ -94,7 +94,7 @@ Every menu option also exists as a command, which is useful for scripts.
 | `forgekitcc verify [tools]` | Checks that every installed file is present and the right size. |
 | `forgekitcc verify --full` | Also checks the file contents and builds a test program. |
 | `forgekitcc env` | Loads the build environment into the current console. |
-| `forgekitcc run <command> [args]` | Runs one command with the build environment and returns its exit code, for example `forgekitcc run cargo build --release`. Works from cmd, PowerShell and Git Bash; opens no window and shows no update notice. |
+| `forgekitcc run <command> [args]` | Runs one command with the build environment and returns its exit code, for example `forgekitcc run cargo build --release` or `forgekitcc run dotnet build`. Works from cmd, PowerShell and Git Bash; opens no window and shows no update notice. |
 | `forgekitcc rust enable` | Lets `cargo` use this MSVC from any terminal. Writes one block into your Cargo configuration, with a backup. |
 | `forgekitcc rust disable` | Removes that block. Nothing else in the file changes. |
 | `forgekitcc rust status` | Shows whether it is active, whether its paths exist, and which Visual Studio other tools see. |
@@ -106,7 +106,7 @@ Every menu option also exists as a command, which is useful for scripts.
 | `forgekitcc version` | Shows the version. |
 | `forgekitcc help` | Shows the help. |
 
-**Tools:** `python`, `ninja`, `cmake`, `llvm`, `msvc`, `vscode`, or `all`, which is the default. `vscode` is optional: `all` skips it until you install it with `forgekitcc install vscode`. For example: `forgekitcc update llvm cmake`.
+**Tools:** `python`, `ninja`, `cmake`, `llvm`, `msvc`, `vscode`, `dotnet`, or `all`, which is the default. `vscode` and `dotnet` are optional: `all` skips each one until you install it, for example with `forgekitcc install dotnet`. For example: `forgekitcc update llvm cmake`.
 
 **Options:**
 
@@ -132,7 +132,7 @@ There are three ways to use the tools. Pick the one that fits:
 
 ### The build console
 
-Inside it you can use `cl`, `link`, `rc`, `clang-cl`, `cmake`, `ninja`, `python` and `pip`, and `code` when VS Code is installed. MSVC's `INCLUDE` and `LIB` variables are set, and so are the variables that help other tools find the portable MSVC:
+Inside it you can use `cl`, `link`, `rc`, `clang-cl`, `cmake`, `ninja`, `python` and `pip`, and `code` and `dotnet` when they are installed. MSVC's `INCLUDE` and `LIB` variables are set, and so are the variables that help other tools find the portable MSVC:
 
 | Variable | Helps |
 |---|---|
@@ -140,12 +140,24 @@ Inside it you can use `cl`, `link`, `rc`, `clang-cl`, `cmake`, `ninja`, `python`
 | `WindowsSdkDir`, `WindowsSDKVersion`, `WindowsSdkVerBinPath`, `UCRTVersion` | Tools that look for the Windows SDK |
 | `DISTUTILS_USE_SDK=1`, `MSSdk=1` | `pip` when it compiles packages that contain C code |
 | `CMAKE_GENERATOR=Ninja` | CMake uses Ninja when a project doesn't choose a generator |
+| `DOTNET_ROOT`, `DOTNET_MULTILEVEL_LOOKUP=0` | .NET programs use the kit's .NET (only when `dotnet` is installed, like the next row) |
+| `DOTNET_CLI_TELEMETRY_OPTOUT=1`, `DOTNET_NOLOGO=1`, `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false` | No telemetry, no welcome text, and the SDK doesn't add its tools folder to your user PATH |
 
 Every path in them goes through the `current` aliases (see section 9), so they stay valid after an MSVC update. Once a week, opening the console also checks for updates. Without internet it skips the check silently.
 
 ### `forgekitcc run`
 
 `forgekitcc run <command> [arguments]` loads the same environment, runs the command and returns its exit code. The console you called it from is left as it was. Arguments keep their quotes and special characters; follow the rules of the shell you type in (in cmd, put `&`, `|`, `^` and `%` inside double quotes). In **Git Bash**, write MSVC options with a dash (`cl -nologo`) instead of a slash, because Git Bash turns `/nologo` into a path; `cargo` is not affected.
+
+### The .NET SDK (`dotnet`)
+
+`forgekitcc install dotnet` adds Microsoft's .NET SDK, which has the C# compiler and MSBuild for SDK-style projects. It is a 290 MB download and takes 775 MB on disk (SDK 10.0.405). Use it with **`forgekitcc run dotnet ...`** or in the build console:
+
+- **A plain `dotnet` in a normal terminal may be another one.** If .NET is installed on the PC, `C:\Program Files\dotnet` is in the machine PATH, which Windows always searches before your user PATH. That copy often has no SDK and answers "No .NET SDKs were found", even after `path add`. `status`, `verify` and `path add` warn you when this happens. ForgeKitCC doesn't change the machine PATH.
+- **The `DOTNET_` variables exist only there.** They are never set for the user or the machine, because a permanent `DOTNET_ROOT` could stop other .NET programs from finding their runtime. `NUGET_PACKAGES` is not touched: if your project sets it, it is respected.
+- **`global.json` is respected.** If a project asks for an SDK that the kit doesn't have, `dotnet` shows its normal error. Install that version with `forgekitcc install dotnet@<version>`, or use a second kit.
+
+See scenario 12 of [GUIDE.md](GUIDE.md) for the steps, including .NET Framework 4.8 projects.
 
 ### Rust outside the console (`rust enable`)
 
@@ -197,7 +209,7 @@ Versions found:
 
 **Safe replacement.** Each tool is downloaded and checked first, and only then does it replace the installed version. If anything fails, the installed version stays as it was. An MSVC update installs the new version next to the old one, points the `current` aliases to it and only then deletes the old one; if a console is still using the old version, it is kept and `forgekitcc clean` removes it later.
 
-**Checksums.** GitHub downloads are verified with their SHA-256 checksum when GitHub provides one. A damaged download is deleted automatically.
+**Checksums.** GitHub downloads are verified with their SHA-256 checksum when GitHub provides one. The .NET SDK is always verified with the SHA-512 checksum that Microsoft publishes. A damaged download is deleted automatically and never installed.
 
 **Logs.** Every action is written to `logs\YYYY-MM-DD.log` with full detail: commands, output and errors. When something fails, the screen shows the name of the log file. Logs older than 30 days are deleted automatically. To open the folder, use menu **5 → 3**.
 
@@ -216,7 +228,7 @@ When a tool is installed, ForgeKitCC saves a list of its files with their sizes 
 
 If something is damaged, the menu offers to repair it. From the command line, run `forgekitcc repair <tool>`. Both checks also warn about ForgeKitCC entries in your user PATH that are stale (see `path fix`) and tell you when a Visual Studio is installed.
 
-Files that change during normal use are not checked, for example pip packages in `python\Lib\site-packages`.
+Files that change during normal use are not checked, for example pip packages in `python\Lib\site-packages`. The .NET SDK needs no exceptions: building and installing workloads only add files to its folder, and added files are not a problem for the check.
 
 ---
 
@@ -232,8 +244,11 @@ Files that change during normal use are not checked, for example pip packages in
 | `"3.12"` | The newest 3.12.x. |
 | `"20"` | The newest LLVM 20.x. |
 | `"14.44"` | MSVC 14.44, the last **VS 2022** toolset. |
+| `"10.0"` | The newest .NET SDK 10.0.x. |
 
-The defaults pin MSVC to `14.44` and Python to `3.12`. The other tools track their newest version. `update` and `status` tell you when a pin is holding back a newer version. If you change a pin by hand, the next `update` installs the version it asks for, even if it is older.
+.NET previews are skipped unless you ask for one by its exact version, for example `dotnet@11.0.100-rc.1.26425.128`.
+
+The defaults pin MSVC to `14.44`, Python to `3.12` and the .NET SDK to `10.0`, the long-term support channel. The other tools track their newest version. `update` and `status` tell you when a pin is holding back a newer version. If you change a pin by hand, the next `update` installs the version it asks for, even if it is older.
 
 > If you clear the MSVC pin, you get the newest toolset, which comes from VS 2026. Projects that require VS 2022 may not accept it.
 
@@ -259,7 +274,7 @@ Add an entry to `tools`. This example is for a tool published on GitHub Releases
 | Field | Meaning |
 |---|---|
 | `name` | Name used in commands. |
-| `type` | `github` for GitHub Releases, `nuget` for a NuGet package, or `msvc`. |
+| `type` | `github` for GitHub Releases, `nuget` for a NuGet package, or one of the types made for a single tool: `msvc`, `vscode` and `dotnet` (Microsoft's .NET release metadata). |
 | `repo` / `package` | GitHub `owner/repository`, or the NuGet package id. |
 | `asset` | Regular expression that matches the file to download from GitHub. |
 | `pin` | Version prefix to stay on. Empty means the newest version. |
@@ -267,6 +282,7 @@ Add an entry to `tools`. This example is for a tool published on GitHub Releases
 | `subdir` | `""` if the archive has no top folder. `"*"` if it has exactly one top folder. Any other value uses that subfolder. |
 | `exe` / `versionArgs` | Program and arguments used to read the installed version. |
 | `bin` | Folders added to PATH. `""` means the tool folder itself. |
+| `optional` | Optional. `true` leaves the tool out of `all` until it is installed by name. |
 | `verifyExclude` | Optional. Patterns for files the check should ignore. |
 
 Supported archive formats: `.zip`, `.nupkg`, `.tar.xz`, `.tar.gz` and `.tar.bz2`.
@@ -281,7 +297,7 @@ Supported archive formats: `.zip`, `.nupkg`, `.tar.xz`, `.tar.gz` and `.tar.bz2`
 | `env.bat` | Double-click it to open the build console. |
 | `forgekitcc.ps1`, `lib\` | Program code. |
 | `tools.json` | Tools and pinned versions. |
-| `python\`, `ninja\`, `cmake\`, `llvm\`, `msvc\`, `vscode\` | The installed tools. |
+| `python\`, `ninja\`, `cmake\`, `llvm\`, `msvc\`, `vscode\`, `dotnet\` | The installed tools. |
 | `msvc\VC\Tools\MSVC\<version>`, `msvc\Windows Kits\10\bin|Include|Lib\<version>` | The real MSVC and SDK folders, named as Microsoft names them. |
 | `msvc\VC\Tools\MSVC\current`, `msvc\Windows Kits\10\bin|Include|Lib\current` | Aliases (directory junctions) of the active version. Everything ForgeKitCC writes outside its folder uses them, so an update never leaves a stale path behind. They are created without downloading anything the first time you run `verify`, `update` or the build console on an older install. On a drive that can't hold junctions (FAT32, exFAT, network shares) the versioned paths are used instead, and `status` says so. |
 | `msvc\version.json`, `msvc\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt` | The installed MSVC and SDK versions. The second file is the one Visual Studio itself ships. |
@@ -296,13 +312,14 @@ Supported archive formats: `.zip`, `.nupkg`, `.tar.xz`, `.tar.gz` and `.tar.bz2`
 
 ## 10. Limitations
 
-- **Not included:** the Visual Studio IDE and its debugger (VS Code is the optional editor), MSBuild (so `.sln` and `.vcxproj` files won't open), MFC, ATL, UWP and C++/CLI.
+- **Not included:** the Visual Studio IDE and its debugger (VS Code is the optional editor), the MSBuild of Visual Studio (so `.vcxproj` files don't build; the .NET SDK builds SDK-style C# projects and their `.sln` files), MFC, ATL, UWP and C++/CLI.
 - **CMake generator:** use the **Ninja** generator. The "Visual Studio 17 2022" generator doesn't work.
 - **Tools that require a full Visual Studio:** installers and tools that look for Visual Studio with `vswhere`, such as node-gyp, Qt Creator and some installers, still don't detect it. Run them from the build console or through `forgekitcc run`. See GUIDE.md for each case.
 - **Global PATH:** `path add` doesn't include MSVC, because `cl` also needs `INCLUDE` and `LIB`. Compile from the build console, with `forgekitcc run`, or (for Rust) after `rust enable`.
-- **Folder name:** the build console passes paths through cmd, which uses the console code page. Spaces and Latin accents work; characters outside that code page don't, and `verify` and `update` warn about it.
+- **.NET SDK:** `forgekitcc run` and the build console also need MSVC to be installed. The kit has one SDK with its own runtime, so it builds programs for older versions such as net8.0, but inside the console it can't run them without that runtime. Updating or repairing `dotnet` replaces its folder, so workloads have to be installed again; ForgeKitCC tells you which ones. It also stops the idle compiler servers that the SDK leaves running after a build, because they would block the replacement; it never touches a build in progress or another copy of .NET. Old C# projects that are not SDK-style, or that need COM references, may still need Visual Studio.
+- **Folder name:** the build console passes paths through cmd, which uses the console code page. Spaces and Latin accents work; characters outside that code page don't, and `verify` and `update` warn about it. Keep it short too: the .NET SDK has deep folders, and its install stops with a message when a path would be longer than Windows allows.
 - **Distributing programs:** with `/MD`, the default, the target PC needs the *Visual C++ Redistributable*. Build with `/MT` to get a standalone `.exe`.
-- **License:** the Visual Studio Build Tools license applies. Personal and academic use are fine; commercial use inside a company may require a Visual Studio license.
+- **License:** for MSVC, the Visual Studio Build Tools license applies. Personal and academic use are fine; commercial use inside a company may require a Visual Studio license. The Windows build of the .NET SDK comes under the *Microsoft .NET Library* license (`dotnet\LICENSE.txt`), which you accept by using it. ForgeKitCC downloads it from Microsoft and doesn't redistribute it; that license doesn't let you publish the SDK for others to copy, so don't share a kit that contains it.
 
 ---
 
@@ -317,6 +334,11 @@ Nothing else is left on the system.
 ---
 
 ## 12. Changes
+
+**0.6.0**
+
+- Optional .NET SDK, to build C# projects: `forgekitcc install dotnet`, then `forgekitcc run dotnet build`. It follows the 10.0 channel, and every download is checked with Microsoft's SHA-512.
+- `status`, `verify` and `path add` warn when another `dotnet` comes before the kit's one in a normal terminal.
 
 **0.5.3**
 
@@ -376,4 +398,5 @@ Nothing else is left on the system.
 ## Credits
 
 - MSVC and the Windows SDK are © Microsoft. They are downloaded with [portable-msvc.py](https://gist.github.com/mmozeiko/7f3162ec2988e81e56d5c4e22cde9977) by Mārtiņš Možeiko.
+- The [.NET SDK](https://dotnet.microsoft.com) is © Microsoft and is downloaded from Microsoft's servers.
 - [LLVM](https://github.com/llvm/llvm-project), [CMake](https://github.com/Kitware/CMake), [Ninja](https://github.com/ninja-build/ninja) and [Python](https://www.python.org), which comes from the official NuGet package.

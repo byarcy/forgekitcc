@@ -18,19 +18,30 @@ function Expand-Download([string]$File, [string]$Dest) {
   }
 }
 
+# The .NET SDK has very deep folders. Stops before anything is replaced when the kit's own folder is
+# so long that some files would go over the Windows limit (259 characters, 247 for a folder).
+function Assert-PathLength([string]$File, [string]$Dest) {
+  foreach ($name in @(& $TarExe -tf $File)) {
+    $path = "$Dest\$($name.TrimEnd('/'))"
+    if ($path.Length -gt 259 -or $path.LastIndexOfAny([char[]]'/\') -gt 247) {
+      throw "the folder name '$Root' is too long for this tool. Move ForgeKitCC to a shorter path such as D:\forgekitcc"
+    }
+  }
+}
+
 # ============================================================ manifests (file list + size + SHA-256)
 function Get-ManifestPath($t) { return (Join-Path $ManifestDir "$($t.name).tsv") }
 
 function Get-Excludes($t) { return @($GlobalExcludes + @(Get-Prop $t 'verifyExclude' @())) }
 
 # Disk space used by a tool, or $null when its folder doesn't exist. Sums the manifest sizes
-# (fast, no disk walk). Tools with verifyExclude (pip packages) or without a manifest are
-# measured on disk so the number matches reality.
+# (fast, no disk walk). Tools with verifyExclude (pip packages), the .NET SDK (workloads) and tools
+# without a manifest are measured on disk so the number matches reality.
 function Get-ToolSize($t) {
   $dir = Get-ToolDir $t
   if (-not (Test-Path $dir)) { return $null }
   $path = Get-ManifestPath $t
-  if ((Test-Path $path) -and @(Get-Prop $t 'verifyExclude' @()).Count -eq 0) {
+  if ((Test-Path $path) -and $t.type -ne 'dotnet' -and @(Get-Prop $t 'verifyExclude' @()).Count -eq 0) {
     [long]$sum = 0
     foreach ($line in [IO.File]::ReadLines($path)) {
       if (-not $line -or $line.StartsWith('#')) { continue }
@@ -112,7 +123,8 @@ function Install-Archive($t, $Latest, [string]$Label) {
   $file = Join-Path $DownloadDir $Latest.File
   $work = Join-Path $Root ('_tmp_' + $t.name)
 
-  Save-Download $Latest.Url $file $Latest.Size $Latest.Sha256 $Label
+  Save-Download $Latest.Url $file $Latest.Size $Latest.Sha256 $Label $Latest.Sha512
+  if ($t.type -eq 'dotnet') { Assert-PathLength $file $dest }
 
   Write-Status "$Label  extracting"
   Reset-Dir $work
@@ -156,6 +168,13 @@ function Install-Archive($t, $Latest, [string]$Label) {
   }
 
   Write-Status "$Label  installing"
+  $workloads = @()
+  if ($t.type -eq 'dotnet') {
+    # Workloads belong to one SDK version, so they are not carried over: say which ones to install again.
+    $workloads = @(Get-ChildItem (Join-Path $dest 'metadata\workloads\*\InstalledWorkloads\*') -File -ErrorAction SilentlyContinue |
+      ForEach-Object { $_.Name } | Select-Object -Unique)
+    Stop-DotnetServers $t
+  }
   try { Replace-Dir $src $dest }
   catch {
     foreach ($k in $kept) { if (Test-Path (Join-Path $src $k)) { Move-Item (Join-Path $src $k) (Join-Path $dest $k) -ErrorAction SilentlyContinue } }
@@ -164,8 +183,9 @@ function Install-Archive($t, $Latest, [string]$Label) {
   Remove-Dir $work
   Remove-Item $file -Force -ErrorAction SilentlyContinue
 
-  Write-Manifest $t "$($Latest.Version)" $Label
+  Write-Manifest $t (Get-VerText $Latest) $Label
 
+  if ($workloads.Count -gt 0) { $script:Notes += ".NET workloads are not kept. Install them again: forgekitcc run dotnet workload install $($workloads -join ' ')" }
   if ($t.type -eq 'vscode') { Initialize-VSCode $t $Label }
 
   if ($isPython) {
@@ -202,6 +222,24 @@ function Initialize-VSCode($t, [string]$Label) {
       $script:Notes += "VS Code: the extension $ext could not be installed. Add it from VS Code (Extensions)."
     }
   }
+}
+
+# After a build, the compiler and MSBuild servers of the SDK stay idle for some minutes and would
+# block the replacement of its folder. Only programs that run from the kit's own folder are looked
+# at; if one of them is not a server (a build or a program in use), nothing is stopped and
+# Replace-Dir reports it.
+function Stop-DotnetServers($t) {
+  try {
+    $dir = (Get-ToolDir $t) + '\'
+    $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) })
+    $busy = @($procs | Where-Object { $_.Name -ne 'VBCSCompiler.exe' -and $_.CommandLine -notmatch '[/-]nodemode:|rzc\.dll"? server' })
+    if ($procs.Count -eq 0 -or $busy.Count -gt 0) { return }
+    foreach ($p in $procs) {
+      Write-Log 'INFO' "Stopping $($p.Name) ($($p.ProcessId)), an idle server of the .NET SDK."
+      Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    Wait-Process -Id @($procs | ForEach-Object { $_.ProcessId }) -Timeout 10 -ErrorAction SilentlyContinue
+  } catch { Write-Log 'WARN' "Cannot stop the .NET SDK servers: $(Get-ShortError $_)" }
 }
 
 function Confirm-MsvcLicense {
@@ -498,7 +536,9 @@ function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force, 
       $failed += [pscustomobject]@{ Tool = $t.name; Reason = $reason }
       continue
     }
-    $found += [pscustomobject]@{ Tool = $t; Installed = $inst; Latest = $lat; Install = [bool]($Force -or (Test-NeedsUpdate $t $inst $lat)) }
+    $need = [bool]($Force -or (Test-NeedsUpdate $t $inst $lat))
+    if ($t.type -eq 'dotnet' -and $need) { $lat.Size = Get-RemoteSize $lat.Url }   # the release list has no sizes
+    $found += [pscustomobject]@{ Tool = $t; Installed = $inst; Latest = $lat; Install = $need }
   }
   Clear-StatusLine
   Show-UpdatePlan $found
@@ -526,7 +566,7 @@ function Invoke-Update([string[]]$Wanted, [switch]$MissingOnly, [switch]$Force, 
   foreach ($p in $plan) {
     $i++
     $t = $p.Tool
-    if ($p.Latest) { $ver = "$($p.Latest.Version)" } else { $ver = [string](Get-Prop $t 'pin' '') }
+    if ($p.Latest) { $ver = Get-VerText $p.Latest } else { $ver = [string](Get-Prop $t 'pin' '') }
     $label = " [{0}/{1}] {2,-7}{3,-10}" -f $i, $plan.Count, $t.name, $ver
     try {
       if (-not $p.Latest) {
@@ -580,7 +620,7 @@ function Invoke-UpdateRequest([string[]]$Requests, [switch]$MissingOnly, [switch
       $t = Get-Tool $name
       if (-not $t) { throw "unknown tool '$name'. Available: $(($script:Tools | ForEach-Object { $_.name }) -join ', ')" }
       if ($want -eq 'latest') { $want = '' }
-      elseif ($want -notmatch '^\d+(\.\d+)*$') { throw "'$want' is not a version. Use for example $name@4.1 or $name@latest" }
+      elseif (-not (Test-VersionRequest $t $want)) { throw "'$want' is not a version. Use for example $name@4.1 or $name@latest" }
       if (-not $oldPins.ContainsKey($t.name)) { $oldPins[$t.name] = [string](Get-Prop $t 'pin' '') }
       $t | Add-Member -NotePropertyName pin -NotePropertyValue $want -Force
     }

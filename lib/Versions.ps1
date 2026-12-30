@@ -11,6 +11,20 @@ function Test-Pin($Version, [string]$Pin) {
   return ($s -eq $Pin -or $s.StartsWith("$Pin."))
 }
 
+# The full version as text. Only the .NET SDK has previews: [version] can't hold "-rc.1.26425.128",
+# so that part travels next to it.
+function Get-VerText($Info) {
+  $pre = [string](Get-Prop $Info 'Preview' '')
+  if ($pre) { return "$($Info.Version)-$pre" }
+  return "$($Info.Version)"
+}
+
+# What can be typed after "@". Previews must be asked for by their exact name.
+function Test-VersionRequest($t, [string]$Text) {
+  if ($Text -match '^\d+(\.\d+)*$') { return $true }
+  return ($t.type -eq 'dotnet' -and $Text -match '^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$')
+}
+
 # Folders inside msvc\ that hold one subfolder per version, and the name of the alias next to them.
 $MsvcVersionedParents = @('VC\Tools\MSVC', 'Windows Kits\10\bin', 'Windows Kits\10\Include', 'Windows Kits\10\Lib', 'Windows Kits\10\Source')
 $MsvcAlias = 'current'
@@ -107,7 +121,45 @@ function Get-Installed($t) {
   }
   try { $out = Invoke-Capture $exe @(Get-Prop $t 'versionArgs' @('--version')) }
   catch { return [pscustomobject]@{ Version = $null } }
+  if ($t.type -eq 'dotnet') {
+    # --list-sdks prints "10.0.405 [folder]", the newest one last. --version is not used: it obeys
+    # the global.json of the current folder and fails when that asks for another SDK.
+    $sdk = Split-DotnetVersion ((([string]($out | Select-Object -Last 1)) -split ' ')[0])
+    if ($sdk) { return $sdk }
+    return [pscustomobject]@{ Version = $null }
+  }
   return [pscustomobject]@{ Version = (Get-Ver ($out -join ' ')) }
+}
+
+# ============================================================ .NET SDK
+$DotnetIndexUrl = 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json'
+
+# "11.0.100-rc.1.26425.128" -> Version 11.0.100, Preview "rc.1.26425.128". $null if it is not a version.
+function Split-DotnetVersion([string]$Text) {
+  if ($Text -notmatch '^(\d+\.\d+\.\d+)(?:-(.+))?$') { return $null }
+  return [pscustomobject]@{ Version = [version]$Matches[1]; Preview = [string]$Matches[2] }
+}
+
+# Every SDK of one channel that has a win-x64 zip. Microsoft publishes a SHA-512 for each file; the
+# few very old ones without it are left out, so nothing can be installed unchecked.
+function Get-DotnetSdks($Channel) {
+  $data = Get-Json $Channel.'releases.json'
+  $seen = @{}
+  foreach ($r in @($data.releases)) {
+    # "sdks" has every SDK of the release; "sdk" the main one, which old releases don't repeat in "sdks".
+    foreach ($s in (@(Get-Prop $r 'sdks' @()) + @(Get-Prop $r 'sdk' @()))) {
+      $name = [string](Get-Prop $s 'version' '')
+      $v = Split-DotnetVersion $name
+      if (-not $v -or $seen[$name]) { continue }
+      $f = @(Get-Prop $s 'files' @()) | Where-Object { (Get-Prop $_ 'rid') -eq 'win-x64' -and $_.name -like '*.zip' } | Select-Object -First 1
+      if (-not $f -or [string](Get-Prop $f 'hash' '') -notmatch '^[0-9a-f]{128}$' -or $f.url -notlike 'https://*') { continue }
+      $seen[$name] = $true
+      [pscustomobject]@{
+        Version = $v.Version; Preview = $v.Preview; Url = $f.url; File = "dotnet-sdk-$name-win-x64.zip"; Size = [long]0
+        Sha256 = ''; Sha512 = $f.hash; Eol = ((Get-Prop $Channel 'support-phase' '') -eq 'eol')
+      }
+    }
+  }
 }
 
 # ============================================================ available versions
@@ -118,7 +170,8 @@ $GithubPageSize = 40
 $GithubMaxPages = 10
 
 # Every version offered for this PC, newest first. GitHub lists its releases in pages: $Pages is how
-# many to read (1 is enough for the newest one). The other sources always give the complete list.
+# many to read (1 is enough for the newest one). For the .NET SDK a page is a channel (11.0, 10.0...).
+# The other sources always give the complete list.
 function Get-Available($t, [int]$Pages = 1) {
   $c = $script:VersionCache[$t.name]
   if (-not $c -or ((Get-Date) - $c.Time).TotalMinutes -ge $VersionCacheMinutes) {
@@ -172,6 +225,17 @@ function Get-Available($t, [int]$Pages = 1) {
         $c.Complete = $true
       }
     }
+    'dotnet' {
+      if (-not $c.Channels) {
+        $index = Get-Json $DotnetIndexUrl
+        $c.Channels = @($index.'releases-index' | Sort-Object { [version]$_.'channel-version' } -Descending)
+      }
+      while (-not $c.Complete -and $c.Pages -lt $Pages) {
+        if ($c.Pages -lt $c.Channels.Count) { $c.List += @(Get-DotnetSdks $c.Channels[$c.Pages]) }
+        $c.Pages++
+        if ($c.Pages -ge $c.Channels.Count) { $c.Complete = $true }
+      }
+    }
     'msvc' {
       if (-not $c.Complete) {
         Update-MsvcScript
@@ -196,27 +260,33 @@ function Get-Available($t, [int]$Pages = 1) {
 
 function Test-AllVersionsRead($t) {
   $c = $script:VersionCache[$t.name]
-  return ($c.Complete -or $c.Pages -ge $GithubMaxPages)
+  return ($c.Complete -or ($t.type -eq 'github' -and $c.Pages -ge $GithubMaxPages))
 }
 
 # The version to install: the newest one that the pin allows. "Newest" holds the newest of all, so
-# callers can tell when the pin is keeping the tool on an older one.
+# callers can tell when the pin is keeping the tool on an older one. Previews are offered only when
+# the pin is their exact name.
 function Get-Latest($t) {
   $pin = [string](Get-Prop $t 'pin' '')
+  $allowed = { (Test-Pin (Get-VerText $_) $pin) -and (-not (Get-Prop $_ 'Preview' '') -or (Get-VerText $_) -eq $pin) }
   $pages = 1
   $list = @(Get-Available $t $pages)
-  $hit = $list | Where-Object { Test-Pin $_.Version $pin } | Select-Object -First 1
-  while (-not $hit -and $pin -and -not (Test-AllVersionsRead $t)) {   # an old version: read further back
+  $hit = $list | Where-Object $allowed | Select-Object -First 1
+  while (-not $hit -and ($pin -or $t.type -eq 'dotnet') -and -not (Test-AllVersionsRead $t)) {   # an old version: read further back
     $pages++
     $list = @(Get-Available $t $pages)
-    $hit = $list | Where-Object { Test-Pin $_.Version $pin } | Select-Object -First 1
+    $hit = $list | Where-Object $allowed | Select-Object -First 1
   }
   if (-not $hit) {
     if ($t.type -eq 'msvc' -and $pin) { throw "MSVC $pin is no longer offered (available: $(($list | ForEach-Object { $_.Version }) -join ', '))" }
     return $null
   }
   if ($t.type -eq 'msvc') { return [pscustomobject]@{ Version = $hit.Version; Sdk = $hit.Sdk; Newest = $list[0].Version } }
-  $res = [pscustomobject]@{ Version = $hit.Version; Url = $hit.Url; File = $hit.File; Size = $hit.Size; Sha256 = $hit.Sha256; Newest = $list[0].Version }
+  $newest = $list | Where-Object { -not (Get-Prop $_ 'Preview' '') } | Select-Object -First 1
+  $res = [pscustomobject]@{
+    Version = $hit.Version; Preview = (Get-Prop $hit 'Preview' ''); Url = $hit.Url; File = $hit.File; Size = $hit.Size
+    Sha256 = $hit.Sha256; Sha512 = (Get-Prop $hit 'Sha512' ''); Newest = (Get-Prop $newest 'Version' $hit.Version)
+  }
   if ($t.type -eq 'vscode') {
     $u = Get-Json "https://update.code.visualstudio.com/api/versions/$($hit.Version)/win32-x64-archive/stable"
     if (-not (Get-Prop $u 'url')) { return $null }
@@ -231,7 +301,8 @@ function Get-Latest($t) {
 function Test-NeedsUpdate($t, $Installed, $Latest) {
   if (-not $Latest) { return $false }
   if (-not $Installed -or -not $Installed.Version) { return $true }
-  if (-not (Test-Pin $Installed.Version ([string](Get-Prop $t 'pin' '')))) { return $true }
+  if (-not (Test-Pin (Get-VerText $Installed) ([string](Get-Prop $t 'pin' '')))) { return $true }
+  if ((Get-Prop $Installed 'Preview' '') -and (Get-VerText $Installed) -ne (Get-VerText $Latest)) { return $true }   # leaving a preview
   if ($Latest.Version -gt $Installed.Version) { return $true }
   if ($t.type -eq 'msvc') { return ($Installed.Sdk -lt $Latest.Sdk) }
   return $false
@@ -252,6 +323,7 @@ function Get-VersionChoices($t, [int]$Max = 12, [switch]$All) {
     $pick = @()
     $seen = @{}
     foreach ($x in @(Get-Available $t $pages)) {
+      if (Get-Prop $x 'Preview' '') { continue }
       $series = "$($x.Version.Major).$($x.Version.Minor)"
       if ($All -or -not $seen[$series]) { $pick += $x }
       $seen[$series] = $true
@@ -263,11 +335,13 @@ function Get-VersionChoices($t, [int]$Max = 12, [switch]$All) {
   return $pick
 }
 
-function Get-VersionMark($t, $Version, $Installed, $Newest) {
+function Get-VersionMark($t, $Offered, $Installed, $Newest) {
+  $Version = $Offered.Version
   $marks = @()
   if ($Version -eq $Newest) { $marks += 'newest' }
-  if ($Installed -and $Installed.Version -and (Test-Pin $Installed.Version "$Version")) { $marks += 'installed' }
+  if ($Installed -and $Installed.Version -and (Test-Pin (Get-VerText $Installed) "$Version")) { $marks += 'installed' }
   if ($t.type -eq 'msvc' -and "$Version" -eq '14.44') { $marks += 'last of Visual Studio 2022' }
+  if (Get-Prop $Offered 'Eol' $false) { $marks += 'out of support' }
   return ($marks -join ', ')
 }
 
@@ -286,7 +360,7 @@ function Show-Versions([string[]]$Wanted, [switch]$All) {
     $keep = 'follows the newest'
     if ($pin) { $keep = "kept on $pin" }
     Write-Summary "$($t.name)  (installed: $(Format-Ver $t $inst); $keep)" 'Cyan'
-    foreach ($x in $list) { Write-Summary ("  {0,-12} {1}" -f $x.Version, (Get-VersionMark $t $x.Version $inst $list[0].Version)).TrimEnd() }
+    foreach ($x in $list) { Write-Summary ("  {0,-12} {1}" -f $x.Version, (Get-VersionMark $t $x $inst $list[0].Version)).TrimEnd() }
   }
   Write-Summary ''
   if (-not $All) { Write-Summary 'This is the newest of each series; --all shows every version.' 'DarkGray' }
@@ -299,7 +373,7 @@ function Format-Ver($t, $Info) {
     if ($Info.Sdk) { return "$($Info.Version) / SDK $($Info.Sdk)" }
     return "$($Info.Version)"
   }
-  if ($Info.Version) { return "$($Info.Version)" }
+  if ($Info.Version) { return (Get-VerText $Info) }
   return '?'
 }
 

@@ -13,7 +13,7 @@ if defined FORGEKITCC_ENV (
 )
 call :load || exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0forgekitcc.ps1" internal-notify
-echo ForgeKitCC build console: cl, clang-cl, cmake, ninja, python, code (if installed)
+echo ForgeKitCC build console: cl, clang-cl, cmake, ninja, python; code and dotnet if installed
 exit /b 0
 
 :run

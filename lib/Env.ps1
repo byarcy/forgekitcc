@@ -29,7 +29,49 @@ function Get-CompatVars([switch]$MsvcOnly) {
   if ($MsvcOnly) { return $vars }
   $vars['CMAKE_GENERATOR'] = 'Ninja'      # default generator when a project does not choose one
   $vars['FORGEKITCC_ENV']  = '1'
+  $dotnet = Get-DotnetVars
+  foreach ($k in $dotnet.Keys) { $vars[$k] = $dotnet[$k] }
   return $vars
+}
+
+function Get-DotnetTool { return ($script:Tools | Where-Object { $_.type -eq 'dotnet' } | Select-Object -First 1) }
+
+# Variables for the kit's .NET SDK; none when it is not installed. They are never set for the user:
+# a permanent DOTNET_ROOT would stop other .NET programs from finding their runtime.
+function Get-DotnetVars {
+  $vars = [ordered]@{}
+  $t = Get-DotnetTool
+  if (-not $t -or -not (Test-ToolPresent $t)) { return $vars }
+  $vars['DOTNET_ROOT']                 = Get-ToolDir $t
+  $vars['DOTNET_MULTILEVEL_LOOKUP']    = '0'
+  $vars['DOTNET_CLI_TELEMETRY_OPTOUT'] = '1'
+  $vars['DOTNET_NOLOGO']               = '1'
+  # Without this, the first command of a new SDK adds %USERPROFILE%\.dotnet\tools to the user PATH.
+  $vars['DOTNET_ADD_GLOBAL_TOOLS_TO_PATH'] = 'false'
+  return $vars
+}
+
+# The dotnet.exe that a new terminal finds before the kit's, or ''. Windows puts the machine PATH
+# before the user PATH, so an installed .NET (even one without SDK) wins over "path add".
+function Get-OtherDotnet {
+  $t = Get-DotnetTool
+  if (-not $t -or -not (Test-ToolPresent $t)) { return '' }
+  foreach ($scope in 'Machine', 'User') {
+    foreach ($e in ([string][Environment]::GetEnvironmentVariable('Path', $scope) -split ';')) {
+      $dir = [Environment]::ExpandEnvironmentVariables($e).Trim().Trim('"').TrimEnd('\')
+      if (-not $dir -or -not (Test-Path -LiteralPath "$dir\dotnet.exe" -PathType Leaf)) { continue }
+      if ($dir -ieq (Get-ToolDir $t)) { return '' }
+      return "$dir\dotnet.exe"
+    }
+  }
+  return ''
+}
+
+function Show-DotnetWarning {
+  $other = Get-OtherDotnet
+  if (-not $other) { return }
+  Write-Warn "In a normal terminal, 'dotnet' is $other, not the ForgeKitCC one."
+  Write-Warn '  To use the ForgeKitCC SDK: forgekitcc run dotnet <arguments>, or the build console.'
 }
 
 # Called at startup. When the kit folder was moved, the aliases (which store absolute paths) are
@@ -147,6 +189,7 @@ function Invoke-SetPath([switch]$Remove) {
     Set-UserPath
     Write-Summary 'Added to your user PATH. Open a new console to use it.' 'Green'
     Write-Info 'MSVC itself (cl, INCLUDE, LIB) loads only in the build console.'
+    Show-DotnetWarning
   }
 }
 

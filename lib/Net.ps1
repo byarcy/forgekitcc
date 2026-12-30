@@ -75,8 +75,8 @@ function Show-DownloadProgress($Ctx) {
 }
 
 # Downloads to "<file>.part" and resumes it if a previous attempt was interrupted.
-# Checks size and SHA-256 (when known) before renaming it to <file>.
-function Save-Download([string]$Url, [string]$OutFile, [long]$Size, [string]$Sha256, [string]$Label) {
+# Checks the size and every checksum that is known (SHA-256, SHA-512) before renaming it to <file>.
+function Save-Download([string]$Url, [string]$OutFile, [long]$Size, [string]$Sha256, [string]$Label, [string]$Sha512 = '') {
   New-Item -ItemType Directory -Force -Path (Split-Path $OutFile) | Out-Null
   $part = "$OutFile.part"
   if (Test-Path $OutFile) { Remove-Item $OutFile -Force }
@@ -117,14 +117,15 @@ function Save-Download([string]$Url, [string]$OutFile, [long]$Size, [string]$Sha
     Remove-Item $part -Force
     throw "incomplete download ($(Format-MB $actual) of $(Format-MB $Size) MB)"
   }
-  if ($Sha256) {
+  foreach ($check in @(@('SHA256', $Sha256), @('SHA512', $Sha512))) {
+    if (-not $check[1]) { continue }
     Write-Status "$Label  checking download"
-    $hash = (Get-FileHash -Algorithm SHA256 -Path $part).Hash
-    if ($hash -ne $Sha256) {
+    $hash = (Get-FileHash -Algorithm $check[0] -Path $part).Hash
+    if ($hash -ne $check[1]) {
       Remove-Item $part -Force
       throw 'the download is damaged (checksum mismatch); it was deleted'
     }
-    Write-Log 'NET' 'Checksum verified.'
+    Write-Log 'NET' "Checksum verified ($($check[0]))."
   }
   Move-Item $part $OutFile -Force
 }
